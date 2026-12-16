@@ -838,7 +838,7 @@ export function computeStandings(db: SportsDatabase): {
 
   // 初始化所有社別
   const houseMap = new Map<string, HouseStanding>();
-  for (const h of db.config.houses) {
+  for (const h of db.config.houses || []) {
     houseMap.set(h.code, {
       houseCode: h.code,
       houseName: h.name,
@@ -963,7 +963,7 @@ export function computeStandings(db: SportsDatabase): {
   // 加上服務團隊加分 (TEAMS.DBF)
   for (const team of db.serviceTeams || []) {
     if (!team.bonusScore) continue;
-    for (const sid of team.memberIds) {
+    for (const sid of team.memberIds || []) {
       const stu = studentMap.get(sid);
       if (!stu) continue;
       if (team.classScore && stu.className && classMap.has(stu.className)) {

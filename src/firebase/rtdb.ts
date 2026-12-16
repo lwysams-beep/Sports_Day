@@ -299,11 +299,34 @@ function recalculateAllEvents(
 
 function parsePrivateSnapshot(raw: Record<string, unknown> | null): SportsDatabase | null {
   if (!raw || !raw.config) return null;
-  const config = raw.config as SchoolConfig;
+  const rawConfig = raw.config as Partial<SchoolConfig>;
+  // Firebase RTDB 會自動刪除空陣列 []，讀取時必須還原所有必要的陣列欄位預設值
+  const config: SchoolConfig = {
+    ...(rawConfig as SchoolConfig),
+    laneOrder: fromRtdbCollection<number>(rawConfig.laneOrder as number[] | Record<string, number>),
+    positionScores: fromRtdbCollection<number>(
+      rawConfig.positionScores as number[] | Record<string, number>
+    ),
+    houses: fromRtdbCollection(rawConfig.houses as SchoolConfig['houses']),
+    gradeDefinitions: fromRtdbCollection(
+      rawConfig.gradeDefinitions as SchoolConfig['gradeDefinitions']
+    ).map((g) => ({
+      ...g,
+      classLevels: fromRtdbCollection<string>(g.classLevels as string[] | Record<string, string>),
+    })),
+  };
+  if (config.laneOrder.length === 0) config.laneOrder = [3, 4, 5, 6, 7, 2, 1, 8];
+  if (config.positionScores.length === 0) config.positionScores = [9, 7, 6, 5, 4, 3, 2, 1];
+
   const events = fromRtdbCollection<SportEvent>(raw.events as SportEvent[] | Record<string, SportEvent>);
   const students = fromRtdbCollection<SportsDatabase['students'][number]>(
     raw.students as SportsDatabase['students'] | Record<string, SportsDatabase['students'][number]>
-  );
+  ).map((s) => ({
+    ...s,
+    classHistory: s.classHistory
+      ? fromRtdbCollection(s.classHistory as NonNullable<typeof s.classHistory>)
+      : undefined,
+  }));
   const entries = fromRtdbCollection<EntryRecord>(
     raw.entries as EntryRecord[] | Record<string, EntryRecord>
   );
@@ -328,6 +351,19 @@ function parsePrivateSnapshot(raw: Record<string, unknown> | null): SportsDataba
   // 即時重算全項目名次、破紀錄與得分，確保多人同毫秒行級寫入後排名 100% 一致
   const laneResults = recalculateAllEvents(events, flatLanes, config);
 
+  const serviceTeams = fromRtdbCollection(
+    raw.serviceTeams as SportsDatabase['serviceTeams']
+  ).map((team) => ({
+    ...team,
+    memberIds: fromRtdbCollection<string>(team.memberIds as string[] | Record<string, string>),
+  }));
+
+  const archives = fromRtdbCollection(raw.archives as SportsDatabase['archives']).map((arch) => ({
+    ...arch,
+    studentRecords: fromRtdbCollection(arch.studentRecords as typeof arch.studentRecords),
+    brokenRecords: fromRtdbCollection(arch.brokenRecords as typeof arch.brokenRecords),
+  }));
+
   const auditLogs = fromRtdbCollection<AuditLogEntry>(
     raw.auditLogs as AuditLogEntry[] | Record<string, AuditLogEntry>
   )
@@ -344,8 +380,8 @@ function parsePrivateSnapshot(raw: Record<string, unknown> | null): SportsDataba
     programme,
     laneResults,
     brokenRecords: fromRtdbCollection(raw.brokenRecords as SportsDatabase['brokenRecords']),
-    serviceTeams: fromRtdbCollection(raw.serviceTeams as SportsDatabase['serviceTeams']),
-    archives: fromRtdbCollection(raw.archives as SportsDatabase['archives']),
+    serviceTeams,
+    archives,
     auditLogs,
   };
 }
@@ -359,7 +395,19 @@ function parsePublicSnapshot(raw: Record<string, unknown> | null): PublicMeetPay
       schoolName: (raw.config as { schoolName?: string } | undefined)?.schoolName,
     };
   }
-  const config = raw.config as (PublicMeetPayload['config'] & Partial<SchoolConfig>) | undefined;
+  const rawPubConfig = raw.config as (PublicMeetPayload['config'] & Partial<SchoolConfig>) | undefined;
+  const config = rawPubConfig
+    ? {
+        ...rawPubConfig,
+        houses: fromRtdbCollection(rawPubConfig.houses as NonNullable<PublicMeetPayload['config']>['houses']),
+        positionScores: fromRtdbCollection<number>(
+          rawPubConfig.positionScores as number[] | Record<string, number>
+        ),
+      }
+    : undefined;
+  if (config && config.positionScores.length === 0) {
+    config.positionScores = [9, 7, 6, 5, 4, 3, 2, 1];
+  }
   const events = fromRtdbCollection<
     NonNullable<PublicMeetPayload['events']>[number] & Partial<SportEvent>
   >(raw.events as Record<string, NonNullable<PublicMeetPayload['events']>[number]>);
