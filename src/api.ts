@@ -456,11 +456,14 @@ export async function loadDatabase(): Promise<SportsDatabase | null> {
   }
 }
 
-export async function saveDatabase(db: SportsDatabase): Promise<{ ok: boolean; viaServer: boolean }> {
+export async function saveDatabase(
+  db: SportsDatabase,
+  options?: { includeArchives?: boolean; includeAuditLogs?: boolean }
+): Promise<{ ok: boolean; viaServer: boolean }> {
   localStorage.setItem(LOCAL_KEY, JSON.stringify(db));
   if (isFirebaseEnabled()) {
     try {
-      await writeFullDatabaseFirebase(db);
+      await writeFullDatabaseFirebase(db, options);
       return { ok: true, viaServer: true };
     } catch {
       return { ok: false, viaServer: false };

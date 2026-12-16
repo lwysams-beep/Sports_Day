@@ -205,15 +205,15 @@ export const PublicPortalPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-slate-50 pb-10">
       {/* 頂部學校橫幅 */}
-      <header className="bg-gradient-to-br from-blue-700 via-blue-800 to-slate-900 px-4 py-6 text-white shadow-md">
+      <header className="bg-gradient-to-br from-teal-600 via-teal-700 to-slate-900 px-4 py-6 text-white shadow-md">
         <div className="mx-auto max-w-2xl">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <div className="text-xs font-semibold text-blue-200">
+              <div className="text-xs font-semibold text-teal-100">
                 {data.config.schoolName} · {data.config.schoolYear}
               </div>
               <h1 className="mt-1 text-xl font-extrabold">{data.config.meetTitle}</h1>
-              <div className="mt-1 text-xs text-blue-100">
+              <div className="mt-1 text-xs text-teal-50">
                 日期：{data.config.heatsDate}　｜　地點：{data.config.venue}
               </div>
             </div>
@@ -240,8 +240,8 @@ export const PublicPortalPage: React.FC = () => {
                   onClick={() => setTab(item.id as typeof tab)}
                   className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition ${
                     tab === item.id
-                      ? 'bg-white text-blue-900 shadow-sm'
-                      : 'bg-white/10 text-blue-100 hover:bg-white/20'
+                      ? 'bg-white text-teal-900 shadow-sm'
+                      : 'bg-white/10 text-teal-50 hover:bg-white/20'
                   }`}
                 >
                   <Icon className="h-4 w-4" />

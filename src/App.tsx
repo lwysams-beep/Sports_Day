@@ -11,9 +11,12 @@ import {
   LayoutDashboard,
   Lock,
   LogOut,
+  PanelLeftClose,
+  PanelLeftOpen,
   Printer,
   RefreshCw,
   Settings,
+  Smartphone,
   Trophy,
   UserCheck,
   Users,
@@ -36,6 +39,10 @@ import {
 import { getDefaultTeacherEmail, isFirebaseEnabled } from './firebase/config.ts';
 import {
   fetchFirebasePublicMeta,
+  loadAllLaneResultsOnce,
+  loadArchivesOnce,
+  loadAuditLogsOnce,
+  loadCoreDatabaseOnce,
   loginFirebaseTeacher,
   logoutFirebaseTeacher,
   mutateEntriesFirebase,
@@ -43,7 +50,7 @@ import {
   replaceEventResultsFirebase,
   subscribeFirebaseAuth,
   subscribeFirebaseConnection,
-  subscribePrivateDatabase,
+  subscribeSingleEventLanes,
 } from './firebase/rtdb.ts';
 import { createDemoDatabase } from './data/demoSeed.ts';
 import { DashboardPage, type PageKey } from './pages/DashboardPage.tsx';
@@ -58,6 +65,7 @@ import { ChampionshipsPage } from './pages/ChampionshipsPage.tsx';
 import { PortfolioPage } from './pages/PortfolioPage.tsx';
 import { PrintCenterPage } from './pages/PrintCenterPage.tsx';
 import { PublicPortalPage } from './pages/PublicPortalPage.tsx';
+import { MobileEntryView } from './pages/MobileEntryView.tsx';
 
 const NAV_ITEMS: Array<{ key: PageKey; label: string; icon: React.ElementType }> = [
   { key: 'dashboard', label: '總覽主頁', icon: LayoutDashboard },
@@ -120,6 +128,32 @@ function TeacherApp() {
     dbRef.current = db;
   }, [db]);
   const [page, setPage] = useState<PageKey>('dashboard');
+  const [activeEventCode, setActiveEventCode] = useState<string | null>(null);
+  const [mobileMode, setMobileMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('mobile') === '1';
+  });
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('caps_sidebar_open_v1');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const toggleSidebar = useCallback(() => {
+    setSidebarOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('caps_sidebar_open_v1', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+  const archivesLoadedRef = useRef(false);
+  const auditLogsLoadedRef = useRef(false);
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [toast, setToast] = useState<string | null>(null);
@@ -211,49 +245,103 @@ function TeacherApp() {
     })();
   }, [bootData, firebaseMode]);
 
-  // Firebase 模式：登入後立即建立 WebSocket 即時監聽（取代輪詢，毫秒級同步並保護本地未確認編輯行）
+  // Firebase 模式：登入後只執行一次輕量核心讀取（不下載龐大的歷屆檔案與審計日誌，極大節省 RTDB 流量）
   useEffect(() => {
     if (!firebaseMode || !auth?.authenticated) return;
-    let seeded = false;
+    let active = true;
+    archivesLoadedRef.current = false;
+    auditLogsLoadedRef.current = false;
     void refreshServerInfo();
-    const unsub = subscribePrivateDatabase(
-      (fresh) => {
-        if (!fresh) {
-          if (!seeded) {
-            seeded = true;
-            const demo = createDemoDatabase();
-            setDb(demo);
-            lastUpdatedAtRef.current = demo.updatedAt;
-            void saveDatabase(demo);
-          }
-          return;
+    (async () => {
+      try {
+        const core = await loadCoreDatabaseOnce();
+        if (!active) return;
+        if (!core) {
+          const demo = createDemoDatabase();
+          setDb(demo);
+          lastUpdatedAtRef.current = demo.updatedAt;
+          archivesLoadedRef.current = true;
+          auditLogsLoadedRef.current = true;
+          await saveDatabase(demo, { includeArchives: true, includeAuditLogs: true });
+        } else {
+          setDb(core);
+          lastUpdatedAtRef.current = core.updatedAt || null;
         }
-        lastUpdatedAtRef.current = fresh.updatedAt || null;
+      } catch (err) {
+        console.error('[Firebase RTDB] 載入核心資料失敗:', err);
+        setSaveState('error');
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [auth?.authenticated, firebaseMode, refreshServerInfo]);
+
+  // Firebase 模式：單一項目精準即時訂閱（只監聽目前點選的項目，6-7 位老師同時在不同項目輸入時完全 0 互相干擾！）
+  useEffect(() => {
+    if (!firebaseMode || !auth?.authenticated || !activeEventCode) return;
+    const currentDb = dbRef.current;
+    if (!currentDb) return;
+    const ev = currentDb.events.find((e) => e.code === activeEventCode);
+    const unsub = subscribeSingleEventLanes(
+      activeEventCode,
+      ev,
+      currentDb.config,
+      (freshEventRows) => {
         setDb((cur) => {
-          if (!cur) return fresh;
-          const localLaneMap = new Map(cur.laneResults.map((r) => [r.id, r]));
-          const mergedLaneResults = fresh.laneResults.map((srvRow) => {
+          if (!cur) return cur;
+          const localById = new Map(
+            cur.laneResults.filter((r) => r.eventCode === activeEventCode).map((r) => [r.id, r])
+          );
+          const mergedEventRows = freshEventRows.map((srvRow) => {
             const editSeq = rowEditSeqRef.current.get(srvRow.id) || 0;
             const ackSeq = ackedRowSeqRef.current.get(srvRow.id) || 0;
-            const hasPending = pendingRowsByEventRef.current.get(srvRow.eventCode)?.has(srvRow.id);
-            if ((editSeq > ackSeq || hasPending) && localLaneMap.has(srvRow.id)) {
-              return localLaneMap.get(srvRow.id)!;
+            const hasPending = pendingRowsByEventRef.current.get(activeEventCode)?.has(srvRow.id);
+            if ((editSeq > ackSeq || hasPending) && localById.has(srvRow.id)) {
+              return localById.get(srvRow.id)!;
             }
             return srvRow;
           });
           return {
-            ...fresh,
-            laneResults: mergedLaneResults,
+            ...cur,
+            laneResults: [
+              ...cur.laneResults.filter((r) => r.eventCode !== activeEventCode),
+              ...mergedEventRows,
+            ],
           };
         });
       },
       (err) => {
-        console.error('[Firebase RTDB] 即時同步錯誤:', err);
-        setSaveState('error');
+        console.error('[Firebase RTDB] 單項目即時同步錯誤:', err);
       }
     );
     return () => unsub();
-  }, [auth?.authenticated, firebaseMode, refreshServerInfo]);
+  }, [activeEventCode, auth?.authenticated, firebaseMode]);
+
+  // Firebase 模式：按需載入（切到「歷年檔案」才抓 archives；切到「總覽／冠軍榜」才按需刷新全體成績）
+  useEffect(() => {
+    if (!firebaseMode || !auth?.authenticated || mobileMode) return;
+    const cur = dbRef.current;
+    if (!cur) return;
+    if (page === 'portfolio' && !archivesLoadedRef.current) {
+      archivesLoadedRef.current = true;
+      void loadArchivesOnce().then((archives) => {
+        setDb((prev) => (prev ? { ...prev, archives } : prev));
+      });
+    } else if (page === 'dashboard' || page === 'championships') {
+      void loadAllLaneResultsOnce(cur.events, cur.config).then((laneResults) => {
+        setDb((prev) => (prev ? { ...prev, laneResults } : prev));
+      });
+    }
+  }, [auth?.authenticated, firebaseMode, mobileMode, page]);
+
+  const handleLoadAuditLogs = useCallback(() => {
+    if (!firebaseMode || auditLogsLoadedRef.current) return;
+    auditLogsLoadedRef.current = true;
+    void loadAuditLogsOnce().then((auditLogs) => {
+      setDb((prev) => (prev ? { ...prev, auditLogs } : prev));
+    });
+  }, [firebaseMode]);
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -359,7 +447,10 @@ function TeacherApp() {
       isSavingRef.current = true;
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       const doSave = async () => {
-        const res = await saveDatabase(next);
+        const res = await saveDatabase(next, {
+          includeArchives: archivesLoadedRef.current,
+          includeAuditLogs: auditLogsLoadedRef.current,
+        });
         isSavingRef.current = false;
         if (res.ok) {
           pendingRetryFnRef.current = null;
@@ -675,16 +766,16 @@ function TeacherApp() {
 
   if (auth.authRequired && !auth.authenticated) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-blue-900 via-slate-900 to-slate-950 p-4">
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-teal-900 via-slate-900 to-slate-950 p-4">
         <form
           onSubmit={handleLoginSubmit}
           className="w-full max-w-md rounded-3xl border border-white/10 bg-white p-8 shadow-2xl"
         >
           <div className="mb-6 text-center">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-md">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-teal-600 text-white shadow-md">
               <Lock className="h-7 w-7" />
             </div>
-            <div className="mt-4 text-xs font-bold tracking-wider text-blue-700">
+            <div className="mt-4 text-xs font-bold tracking-wider text-teal-700">
               {auth.schoolName || '小學陸運會綜合管理系統'}
             </div>
             <h1 className="mt-1 text-2xl font-extrabold text-slate-900">老師安全登入</h1>
@@ -742,7 +833,7 @@ function TeacherApp() {
             <button
               type="submit"
               disabled={loginBusy}
-              className="w-full rounded-xl bg-blue-600 py-3 text-sm font-bold text-white shadow-sm hover:bg-blue-700 disabled:opacity-60"
+              className="w-full rounded-xl bg-teal-600 py-3 text-sm font-bold text-white shadow-sm hover:bg-teal-700 disabled:opacity-60"
             >
               {loginBusy ? '正在驗證...' : '登入陸運會管理系統'}
             </button>
@@ -760,126 +851,198 @@ function TeacherApp() {
     );
   }
 
+  if (mobileMode) {
+    return (
+      <>
+        <MobileEntryView
+          db={db}
+          operatorName={operatorName}
+          saveState={saveState}
+          online={firebaseMode ? firebaseOnline : true}
+          onChangeOperatorName={updateOperatorName}
+          onPatchEventRows={patchEventRows}
+          onActiveEventChange={setActiveEventCode}
+          onExitMobileMode={() => setMobileMode(false)}
+          onNotify={notify}
+        />
+        {toast && (
+          <div className="no-print fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-medium text-white shadow-xl">
+            <CheckCircle2 className="h-4 w-4 text-teal-400" />
+            {toast}
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 md:flex-row">
-      {/* 側邊導覽列（列印時隱藏） */}
-      <aside className="no-print w-full shrink-0 border-b border-slate-200 bg-white md:w-64 md:border-b-0 md:border-r">
-        <div className="flex h-full flex-col">
-          <div className="border-b border-slate-100 p-5">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
-                <Trophy className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="truncate text-sm font-extrabold text-slate-900">
-                  小學陸運會系統
+      {/* 側邊導覽列（支援手動隱藏，列印時隱藏） */}
+      {sidebarOpen && (
+        <aside className="no-print w-full shrink-0 border-b border-slate-200 bg-white md:w-64 md:border-b-0 md:border-r">
+          <div className="flex h-full flex-col">
+            <div className="border-b border-slate-100 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-600 text-white shadow-sm">
+                    <Trophy className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-extrabold text-slate-900">
+                      小學陸運會系統
+                    </div>
+                    <div className="truncate text-[11px] text-slate-500">
+                      {db.config.schoolName}
+                    </div>
+                  </div>
                 </div>
-                <div className="truncate text-[11px] text-slate-500">
-                  {db.config.schoolName}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <nav className="flex gap-1 overflow-x-auto p-3 md:flex-1 md:flex-col md:overflow-visible">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active = page === item.key;
-              return (
                 <button
-                  key={item.key}
-                  onClick={() => setPage(item.key)}
-                  className={`flex shrink-0 items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
-                    active
-                      ? 'bg-blue-600 text-white shadow-sm'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
+                  type="button"
+                  onClick={toggleSidebar}
+                  title="隱藏左側選單"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-teal-50 hover:text-teal-700"
                 >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span>{item.label}</span>
+                  <PanelLeftClose className="h-4 w-4" />
                 </button>
-              );
-            })}
-          </nav>
-
-          <div className="hidden border-t border-slate-100 p-4 text-xs text-slate-500 md:block">
-            <div
-              className={`flex items-center gap-1.5 font-medium ${
-                saveState === 'error' ? 'text-red-600' : 'text-emerald-700'
-              }`}
-            >
-              {saveState === 'error' ? (
-                <AlertTriangle className="h-3.5 w-3.5" />
-              ) : (
-                <CheckCircle2 className="h-3.5 w-3.5" />
-              )}
-              {saveState === 'saving'
-                ? '正在同步至雲端...'
-                : saveState === 'error'
-                  ? '同步失敗，請按重試'
-                  : '資料已自動安全儲存'}
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMode(true)}
+                className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-teal-50 px-3 py-2 text-xs font-bold text-teal-800 ring-1 ring-teal-200 transition hover:bg-teal-100"
+              >
+                <Smartphone className="h-3.5 w-3.5" /> 一鍵切換手機錄入模式
+              </button>
             </div>
-            {firebaseMode ? (
+
+            <nav className="flex gap-1 overflow-x-auto p-3 md:flex-1 md:flex-col md:overflow-visible">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = page === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    onClick={() => setPage(item.key)}
+                    className={`flex shrink-0 items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
+                      active
+                        ? 'bg-teal-600 text-white shadow-sm'
+                        : 'text-slate-600 hover:bg-teal-50/70 hover:text-teal-900'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="hidden border-t border-slate-100 p-4 text-xs text-slate-500 md:block">
               <div
-                className={`mt-1 flex items-center gap-1 text-[11px] font-medium ${
-                  firebaseOnline ? 'text-emerald-600' : 'text-amber-600'
+                className={`flex items-center gap-1.5 font-medium ${
+                  saveState === 'error' ? 'text-red-600' : 'text-teal-700'
                 }`}
               >
-                <Cloud className="h-3 w-3" />
-                {firebaseOnline ? 'Firebase 即時同步中' : '離線暫存中（恢復連線自動同步）'}
+                {saveState === 'error' ? (
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                )}
+                {saveState === 'saving'
+                  ? '正在同步至雲端...'
+                  : saveState === 'error'
+                    ? '同步失敗，請按重試'
+                    : '資料已自動安全儲存'}
               </div>
-            ) : serverInfo?.storageMode === 'postgres' ? (
-              <div className="mt-1 flex items-center gap-1 text-[11px] font-medium text-blue-600">
-                <Cloud className="h-3 w-3" /> 雲端資料庫安全同步中
-              </div>
-            ) : null}
-            <div className="mt-2 flex items-center justify-between rounded-lg bg-slate-100 px-2.5 py-1.5 text-[11px]">
-              <span className="truncate font-semibold text-slate-700">
-                操作者：{operatorName || '未填姓名'}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  const next = window.prompt('請輸入目前操作老師姓名或崗位（如：陳老師-跳遠）：', operatorName);
-                  if (next !== null && next.trim()) {
-                    updateOperatorName(next);
-                    notify(`已切換目前操作者為：${next.trim()}`);
-                  }
-                }}
-                className="ml-1 shrink-0 font-bold text-blue-600 hover:underline"
-              >
-                切換
-              </button>
-            </div>
-            <div className="mt-1.5 text-[11px] text-slate-400">
-              {db.config.schoolYear} · {db.config.meetTitle}
-            </div>
-            <div className="mt-2 flex items-center justify-between gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  void syncFromServer(true).then(() => notify('已同步雲端最新資料'));
-                }}
-                className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-blue-200 bg-blue-50 py-1.5 text-[11px] font-bold text-blue-700 hover:bg-blue-100"
-              >
-                <RefreshCw className="h-3 w-3" /> 立即同步
-              </button>
-              {auth.authRequired && (
-                <button
-                  onClick={handleLogout}
-                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+              {firebaseMode ? (
+                <div
+                  className={`mt-1 flex items-center gap-1 text-[11px] font-medium ${
+                    firebaseOnline ? 'text-teal-600' : 'text-amber-600'
+                  }`}
                 >
-                  <LogOut className="h-3 w-3" /> 登出
+                  <Cloud className="h-3 w-3" />
+                  {firebaseOnline ? 'Firebase 按需同步中' : '離線暫存中（恢復連線自動同步）'}
+                </div>
+              ) : serverInfo?.storageMode === 'postgres' ? (
+                <div className="mt-1 flex items-center gap-1 text-[11px] font-medium text-teal-600">
+                  <Cloud className="h-3 w-3" /> 雲端資料庫安全同步中
+                </div>
+              ) : null}
+              <div className="mt-2 flex items-center justify-between rounded-lg bg-slate-100 px-2.5 py-1.5 text-[11px]">
+                <span className="truncate font-semibold text-slate-700">
+                  操作者：{operatorName || '未填姓名'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = window.prompt('請輸入目前操作老師姓名或崗位（如：陳老師-跳遠）：', operatorName);
+                    if (next !== null && next.trim()) {
+                      updateOperatorName(next);
+                      notify(`已切換目前操作者為：${next.trim()}`);
+                    }
+                  }}
+                  className="ml-1 shrink-0 font-bold text-teal-700 hover:underline"
+                >
+                  切換
                 </button>
-              )}
+              </div>
+              <div className="mt-1.5 text-[11px] text-slate-400">
+                {db.config.schoolYear} · {db.config.meetTitle}
+              </div>
+              <div className="mt-2 flex items-center justify-between gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void syncFromServer(true).then(() => notify('已同步雲端最新資料'));
+                  }}
+                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-teal-200 bg-teal-50 py-1.5 text-[11px] font-bold text-teal-700 hover:bg-teal-100"
+                >
+                  <RefreshCw className="h-3 w-3" /> 立即同步
+                </button>
+                {auth.authRequired && (
+                  <button
+                    onClick={handleLogout}
+                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                  >
+                    <LogOut className="h-3 w-3" /> 登出
+                  </button>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      </aside>
+        </aside>
+      )}
 
       {/* 主內容區 */}
-      <main className="flex-1 overflow-auto p-4 md:p-8">
+      <main className="flex-1 overflow-auto p-4 md:p-6">
         <div className="mx-auto max-w-7xl">
+          {/* 頂部快捷列：選單開關 + 手機錄入一鍵切換 */}
+          <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {!sidebarOpen && (
+                <button
+                  type="button"
+                  onClick={toggleSidebar}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-white px-3 py-1.5 text-xs font-bold text-teal-800 shadow-xs hover:bg-teal-50"
+                >
+                  <PanelLeftOpen className="h-4 w-4" /> 展開選單
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setMobileMode(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-teal-700"
+              >
+                <Smartphone className="h-3.5 w-3.5" /> 手機錄入模式
+              </button>
+            </div>
+            {!sidebarOpen && (
+              <div className="flex items-center gap-2 text-xs text-slate-500">
+                <span className="font-semibold text-teal-700">
+                  {saveState === 'saving' ? '同步中...' : '已安全同步'}
+                </span>
+                <span>· {operatorName || '未填姓名'}</span>
+              </div>
+            )}
+          </div>
           {saveState === 'error' && (
             <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-red-400 bg-red-50 px-4 py-3 text-sm text-red-900 shadow-sm">
               <div className="flex items-center gap-2 font-bold">
@@ -935,6 +1098,7 @@ function TeacherApp() {
             <MarshallingPage
               db={db}
               onPatchEventRows={patchEventRows}
+              onActiveEventChange={setActiveEventCode}
               onNotify={notify}
             />
           )}
@@ -946,6 +1110,8 @@ function TeacherApp() {
               onUpdateDb={updateDb}
               onSaveEventResults={saveSingleEventResults}
               onPatchEventRows={patchEventRows}
+              onActiveEventChange={setActiveEventCode}
+              onLoadAuditLogs={handleLoadAuditLogs}
               onNotify={notify}
             />
           )}

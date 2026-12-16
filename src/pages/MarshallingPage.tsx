@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   CheckCheck,
@@ -18,12 +18,14 @@ interface MarshallingPageProps {
     allLocalEventRows: LaneResult[],
     immediate?: boolean
   ) => void;
+  onActiveEventChange?: (eventCode: string | null) => void;
   onNotify: (msg: string) => void;
 }
 
 export const MarshallingPage: React.FC<MarshallingPageProps> = ({
   db,
   onPatchEventRows,
+  onActiveEventChange,
   onNotify,
 }) => {
   const eventMap = useMemo(() => new Map(db.events.map((e) => [e.code, e])), [db.events]);
@@ -39,6 +41,13 @@ export const MarshallingPage: React.FC<MarshallingPageProps> = ({
     programmeList[0]?.eventCode || db.events[0]?.code || ''
   );
   const [activeHeat, setActiveHeat] = useState<number>(1);
+
+  useEffect(() => {
+    onActiveEventChange?.(selectedCode || null);
+    return () => {
+      onActiveEventChange?.(null);
+    };
+  }, [selectedCode, onActiveEventChange]);
 
   const currentIndex = programmeList.findIndex((p) => p.eventCode === selectedCode);
   const activeEvent = eventMap.get(selectedCode);

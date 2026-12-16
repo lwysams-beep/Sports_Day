@@ -587,49 +587,181 @@ export async function loadPrivateDatabaseOnce(): Promise<SportsDatabase | null> 
   return parsePrivateSnapshot(snap.val() as Record<string, unknown>);
 }
 
-export async function writeFullDatabaseFirebase(db: SportsDatabase): Promise<{ ok: boolean; updatedAt: string }> {
+/**
+ * 輕量分層讀取：登入時只抓取核心賽程與名單，不下載龐大的歷屆檔案 (archives) 與審計日誌 (auditLogs)，
+ * 節省初期流量並加快開啟速度。
+ */
+export async function loadCoreDatabaseOnce(): Promise<SportsDatabase | null> {
+  const db = getFirebaseDb();
+  const [
+    cfgSnap,
+    verSnap,
+    updSnap,
+    evSnap,
+    prgSnap,
+    stuSnap,
+    entSnap,
+    laneSnap,
+    brkSnap,
+    teamSnap,
+  ] = await Promise.all([
+    get(ref(db, `${PRIVATE_PATH}/config`)),
+    get(ref(db, `${PRIVATE_PATH}/version`)),
+    get(ref(db, `${PRIVATE_PATH}/updatedAt`)),
+    get(ref(db, `${PRIVATE_PATH}/events`)),
+    get(ref(db, `${PRIVATE_PATH}/programme`)),
+    get(ref(db, `${PRIVATE_PATH}/students`)),
+    get(ref(db, `${PRIVATE_PATH}/entries`)),
+    get(ref(db, `${PRIVATE_PATH}/laneResults`)),
+    get(ref(db, `${PRIVATE_PATH}/brokenRecords`)),
+    get(ref(db, `${PRIVATE_PATH}/serviceTeams`)),
+  ]);
+
+  if (!cfgSnap.exists()) return null;
+  return parsePrivateSnapshot({
+    version: verSnap.val(),
+    updatedAt: updSnap.val(),
+    config: cfgSnap.val(),
+    events: evSnap.val(),
+    programme: prgSnap.val(),
+    students: stuSnap.val(),
+    entries: entSnap.val(),
+    laneResults: laneSnap.val(),
+    brokenRecords: brkSnap.val(),
+    serviceTeams: teamSnap.val(),
+  });
+}
+
+/**
+ * 單一項目精準即時訂閱：
+ * 只監聽 sportsday/private/laneResults/{eventCode}，
+ * 6-7 位老師同時在不同項目輸入時完全 0 互相觸發、0 多餘流量！
+ */
+export function subscribeSingleEventLanes(
+  eventCode: string,
+  event: SportEvent | undefined,
+  config: SchoolConfig,
+  onRows: (rows: LaneResult[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const evKey = toRtdbKey(eventCode);
+  const evRef = ref(getFirebaseDb(), `${PRIVATE_PATH}/laneResults/${evKey}`);
+  return onValue(
+    evRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onRows([]);
+        return;
+      }
+      const rawRows = fromRtdbCollection<LaneResult>(
+        snap.val() as Record<string, LaneResult> | LaneResult[]
+      );
+      const recalculated = event ? recalculateEventResults(event, rawRows, config) : rawRows;
+      onRows(recalculated);
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+/**
+ * 僅讀取最新全體成績線道（供總覽主頁與冠軍總榜按需刷新，不抓學生/歷屆檔案）
+ */
+export async function loadAllLaneResultsOnce(
+  events: SportEvent[],
+  config: SchoolConfig
+): Promise<LaneResult[]> {
+  const snap = await get(ref(getFirebaseDb(), `${PRIVATE_PATH}/laneResults`));
+  if (!snap.exists()) return [];
+  const rawLanesNode = snap.val() as
+    | LaneResult[]
+    | Record<string, Record<string, LaneResult> | LaneResult[]>
+    | undefined;
+  let flatLanes: LaneResult[] = [];
+  if (Array.isArray(rawLanesNode)) {
+    flatLanes = rawLanesNode.filter(Boolean);
+  } else if (rawLanesNode && typeof rawLanesNode === 'object') {
+    for (const evGroup of Object.values(rawLanesNode)) {
+      flatLanes.push(...fromRtdbCollection<LaneResult>(evGroup));
+    }
+  }
+  return recalculateAllEvents(events, flatLanes, config);
+}
+
+/**
+ * 按需讀取歷屆封存檔案（只有進入「歷年檔案／升班」才載入）
+ */
+export async function loadArchivesOnce(): Promise<NonNullable<SportsDatabase['archives']>> {
+  const snap = await get(ref(getFirebaseDb(), `${PRIVATE_PATH}/archives`));
+  if (!snap.exists()) return [];
+  return fromRtdbCollection(snap.val() as SportsDatabase['archives']).map((arch) => ({
+    ...arch,
+    studentRecords: fromRtdbCollection(arch.studentRecords as typeof arch.studentRecords),
+    brokenRecords: fromRtdbCollection(arch.brokenRecords as typeof arch.brokenRecords),
+  }));
+}
+
+/**
+ * 按需讀取審計日誌（只有檢視審計日誌時才載入）
+ */
+export async function loadAuditLogsOnce(): Promise<AuditLogEntry[]> {
+  const snap = await get(ref(getFirebaseDb(), `${PRIVATE_PATH}/auditLogs`));
+  if (!snap.exists()) return [];
+  return fromRtdbCollection<AuditLogEntry>(
+    snap.val() as AuditLogEntry[] | Record<string, AuditLogEntry>
+  )
+    .sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''))
+    .slice(0, 1000);
+}
+
+export async function writeFullDatabaseFirebase(
+  db: SportsDatabase,
+  options?: { includeArchives?: boolean; includeAuditLogs?: boolean }
+): Promise<{ ok: boolean; updatedAt: string }> {
   const nowIso = new Date().toISOString();
   const payload: SportsDatabase = { ...db, updatedAt: nowIso };
   const publicEnabled = payload.config.publicPortalEnabled !== false;
 
-  const privateNode = stripUndefined({
-    version: payload.version || 1,
-    updatedAt: nowIso,
-    config: payload.config,
-    students: payload.students || [],
-    events: payload.events || [],
-    entries: buildEntriesMap(payload.entries || []),
-    programme: payload.programme || [],
-    laneResults: buildLaneResultsMap(payload.laneResults || [], (r) => stripUndefined(r)),
-    brokenRecords: payload.brokenRecords || [],
-    serviceTeams: payload.serviceTeams || [],
-    archives: payload.archives || [],
-    auditLogs: buildAuditLogsMap(payload.auditLogs || []),
-  });
+  const updates: Record<string, unknown> = {
+    [`${PRIVATE_PATH}/version`]: payload.version || 1,
+    [`${PRIVATE_PATH}/updatedAt`]: nowIso,
+    [`${PRIVATE_PATH}/config`]: stripUndefined(payload.config),
+    [`${PRIVATE_PATH}/students`]: stripUndefined(payload.students || []),
+    [`${PRIVATE_PATH}/events`]: stripUndefined(payload.events || []),
+    [`${PRIVATE_PATH}/entries`]: buildEntriesMap(payload.entries || []),
+    [`${PRIVATE_PATH}/programme`]: stripUndefined(payload.programme || []),
+    [`${PRIVATE_PATH}/laneResults`]: buildLaneResultsMap(payload.laneResults || [], (r) =>
+      stripUndefined(r)
+    ),
+    [`${PRIVATE_PATH}/brokenRecords`]: stripUndefined(payload.brokenRecords || []),
+    [`${PRIVATE_PATH}/serviceTeams`]: stripUndefined(payload.serviceTeams || []),
+    [PUBLIC_PATH]: stripUndefined({
+      enabled: publicEnabled,
+      updatedAt: nowIso,
+      config: buildPublicConfig(payload.config),
+      programme: publicEnabled ? payload.programme || [] : [],
+      events: publicEnabled ? (payload.events || []).map(buildPublicEvent) : [],
+      laneResults: publicEnabled
+        ? buildLaneResultsMap(payload.laneResults || [], buildPublicLaneResult)
+        : {},
+    }),
+    [META_PATH]: stripUndefined({
+      updatedAt: nowIso,
+      schoolName: payload.config.schoolName || '小學陸運會綜合管理系統',
+      meetTitle: payload.config.meetTitle || '',
+      publicPortalEnabled: publicEnabled,
+    }),
+  };
 
-  const publicNode = stripUndefined({
-    enabled: publicEnabled,
-    updatedAt: nowIso,
-    config: buildPublicConfig(payload.config),
-    programme: publicEnabled ? payload.programme || [] : [],
-    events: publicEnabled ? (payload.events || []).map(buildPublicEvent) : [],
-    laneResults: publicEnabled
-      ? buildLaneResultsMap(payload.laneResults || [], buildPublicLaneResult)
-      : {},
-  });
+  if (options?.includeArchives) {
+    updates[`${PRIVATE_PATH}/archives`] = stripUndefined(payload.archives || []);
+  }
+  if (options?.includeAuditLogs) {
+    updates[`${PRIVATE_PATH}/auditLogs`] = buildAuditLogsMap(payload.auditLogs || []);
+  }
 
-  const metaNode = stripUndefined({
-    updatedAt: nowIso,
-    schoolName: payload.config.schoolName || '小學陸運會綜合管理系統',
-    meetTitle: payload.config.meetTitle || '',
-    publicPortalEnabled: publicEnabled,
-  });
-
-  await update(ref(getFirebaseDb()), {
-    [PRIVATE_PATH]: privateNode,
-    [PUBLIC_PATH]: publicNode,
-    [META_PATH]: metaNode,
-  });
+  await update(ref(getFirebaseDb()), updates);
 
   return { ok: true, updatedAt: nowIso };
 }

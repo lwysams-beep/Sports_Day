@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Award,
@@ -34,6 +34,8 @@ interface ResultsPageProps {
     allLocalEventRows: LaneResult[],
     immediate?: boolean
   ) => void;
+  onActiveEventChange?: (eventCode: string | null) => void;
+  onLoadAuditLogs?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -66,6 +68,8 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
   onUpdateDb,
   onSaveEventResults,
   onPatchEventRows,
+  onActiveEventChange,
+  onLoadAuditLogs,
   onNotify,
 }) => {
   const sortedProgramme = useMemo(
@@ -77,6 +81,19 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
   );
   const [rapidMode, setRapidMode] = useState(true);
   const [showAuditModal, setShowAuditModal] = useState(false);
+
+  useEffect(() => {
+    onActiveEventChange?.(selectedCode || null);
+    return () => {
+      onActiveEventChange?.(null);
+    };
+  }, [selectedCode, onActiveEventChange]);
+
+  useEffect(() => {
+    if (showAuditModal) {
+      onLoadAuditLogs?.();
+    }
+  }, [showAuditModal, onLoadAuditLogs]);
   const [auditSearch, setAuditSearch] = useState('');
   const [auditTeacherFilter, setAuditTeacherFilter] = useState('ALL');
   const [auditEventOnly, setAuditEventOnly] = useState(false);
