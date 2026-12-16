@@ -8,6 +8,8 @@ import {
   Trophy,
 } from 'lucide-react';
 import { fetchPublicMeet, type PublicMeetPayload } from '../api.ts';
+import { isFirebaseEnabled } from '../firebase/config.ts';
+import { subscribePublicMeet } from '../firebase/rtdb.ts';
 
 export const PublicPortalPage: React.FC = () => {
   const [data, setData] = useState<PublicMeetPayload | null>(null);
@@ -24,6 +26,18 @@ export const PublicPortalPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (isFirebaseEnabled()) {
+      const unsub = subscribePublicMeet(
+        (payload) => {
+          setData(payload);
+          setLoading(false);
+        },
+        () => {
+          setLoading(false);
+        }
+      );
+      return () => unsub();
+    }
     void load();
     const timer = window.setInterval(() => {
       void load();

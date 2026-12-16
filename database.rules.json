@@ -1,0 +1,24 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "sportsday": {
+      "meta": {
+        ".read": true,
+        ".write": "auth != null"
+      },
+      "public": {
+        ".read": true,
+        ".write": "auth != null"
+      },
+      "private": {
+        ".read": "auth != null",
+        ".write": "auth != null"
+      },
+      "backups": {
+        ".read": "auth != null",
+        ".write": "auth != null"
+      }
+    }
+  }
+}

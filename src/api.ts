@@ -8,6 +8,14 @@ import type {
   SportsDatabase,
   Student,
 } from './types.ts';
+import { isFirebaseEnabled } from './firebase/config.ts';
+import {
+  createFirebaseBackup,
+  listFirebaseBackups,
+  loadPrivateDatabaseOnce,
+  restoreFirebaseBackup,
+  writeFullDatabaseFirebase,
+} from './firebase/rtdb.ts';
 
 const LOCAL_KEY = 'primary_sports_day_db_v1';
 
@@ -15,7 +23,7 @@ export interface ServerInfo {
   port: number;
   lanIps: string[];
   hasSavedDb: boolean;
-  storageMode?: 'postgres' | 'file';
+  storageMode?: 'firebase' | 'postgres' | 'file';
   authRequired?: boolean;
   backups: string[];
 }
@@ -23,7 +31,7 @@ export interface ServerInfo {
 export interface AuthStatus {
   authRequired: boolean;
   authenticated: boolean;
-  storageMode?: 'postgres' | 'file';
+  storageMode?: 'firebase' | 'postgres' | 'file';
   schoolName?: string;
   meetTitle?: string;
 }
@@ -282,6 +290,28 @@ export async function importCapsFolderFiles(
 }
 
 export async function fetchServerInfo(): Promise<ServerInfo | null> {
+  if (isFirebaseEnabled()) {
+    try {
+      const backups = await listFirebaseBackups();
+      return {
+        port: 0,
+        lanIps: [],
+        hasSavedDb: true,
+        storageMode: 'firebase',
+        authRequired: true,
+        backups,
+      };
+    } catch {
+      return {
+        port: 0,
+        lanIps: [],
+        hasSavedDb: false,
+        storageMode: 'firebase',
+        authRequired: true,
+        backups: [],
+      };
+    }
+  }
   try {
     const res = await fetch('/api/server-info');
     if (!res.ok) return null;
@@ -292,6 +322,19 @@ export async function fetchServerInfo(): Promise<ServerInfo | null> {
 }
 
 export async function loadDatabase(): Promise<SportsDatabase | null> {
+  if (isFirebaseEnabled()) {
+    try {
+      return await loadPrivateDatabaseOnce();
+    } catch {
+      const raw = localStorage.getItem(LOCAL_KEY);
+      if (!raw) return null;
+      try {
+        return JSON.parse(raw) as SportsDatabase;
+      } catch {
+        return null;
+      }
+    }
+  }
   try {
     const res = await fetch('/api/db', { cache: 'no-store' });
     if (res.ok) {
@@ -313,6 +356,14 @@ export async function loadDatabase(): Promise<SportsDatabase | null> {
 
 export async function saveDatabase(db: SportsDatabase): Promise<{ ok: boolean; viaServer: boolean }> {
   localStorage.setItem(LOCAL_KEY, JSON.stringify(db));
+  if (isFirebaseEnabled()) {
+    try {
+      await writeFullDatabaseFirebase(db);
+      return { ok: true, viaServer: true };
+    } catch {
+      return { ok: false, viaServer: false };
+    }
+  }
   try {
     const res = await fetchWithRetry('/api/db', {
       method: 'PUT',
@@ -326,6 +377,16 @@ export async function saveDatabase(db: SportsDatabase): Promise<{ ok: boolean; v
 }
 
 export async function createServerBackup(): Promise<{ ok: boolean; filename?: string; error?: string }> {
+  if (isFirebaseEnabled()) {
+    try {
+      const db = await loadPrivateDatabaseOnce();
+      if (!db) return { ok: false, error: '尚未有已儲存的資料庫' };
+      const filename = await createFirebaseBackup(db);
+      return { ok: true, filename };
+    } catch (err) {
+      return { ok: false, error: (err as Error)?.message || '建立 Firebase 備份失敗' };
+    }
+  }
   const res = await fetch('/api/backup', { method: 'POST' });
   return (await res.json()) as { ok: boolean; filename?: string; error?: string };
 }
@@ -333,6 +394,15 @@ export async function createServerBackup(): Promise<{ ok: boolean; filename?: st
 export async function restoreServerBackup(
   filename: string
 ): Promise<{ ok: boolean; data?: SportsDatabase; error?: string }> {
+  if (isFirebaseEnabled()) {
+    try {
+      const data = await restoreFirebaseBackup(filename);
+      if (!data) return { ok: false, error: '找不到指定的 Firebase 備份' };
+      return { ok: true, data };
+    } catch (err) {
+      return { ok: false, error: (err as Error)?.message || '還原 Firebase 備份失敗' };
+    }
+  }
   const res = await fetch(`/api/backup/restore/${encodeURIComponent(filename)}`, { method: 'POST' });
   return (await res.json()) as { ok: boolean; data?: SportsDatabase; error?: string };
 }

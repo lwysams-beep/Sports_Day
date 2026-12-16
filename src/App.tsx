@@ -33,6 +33,18 @@ import {
   type AuthStatus,
   type ServerInfo,
 } from './api.ts';
+import { getDefaultTeacherEmail, isFirebaseEnabled } from './firebase/config.ts';
+import {
+  fetchFirebasePublicMeta,
+  loginFirebaseTeacher,
+  logoutFirebaseTeacher,
+  mutateEntriesFirebase,
+  patchEventRowsFirebase,
+  replaceEventResultsFirebase,
+  subscribeFirebaseAuth,
+  subscribeFirebaseConnection,
+  subscribePrivateDatabase,
+} from './firebase/rtdb.ts';
 import { createDemoDatabase } from './data/demoSeed.ts';
 import { DashboardPage, type PageKey } from './pages/DashboardPage.tsx';
 import { SetupPage } from './pages/SetupPage.tsx';
@@ -76,7 +88,11 @@ export default function App() {
 const OPERATOR_KEY = 'caps_operator_name_v1';
 
 function TeacherApp() {
+  const firebaseMode = isFirebaseEnabled();
+  const defaultTeacherEmail = getDefaultTeacherEmail();
   const [auth, setAuth] = useState<AuthStatus | null>(null);
+  const [firebaseOnline, setFirebaseOnline] = useState<boolean>(true);
+  const [loginEmail, setLoginEmail] = useState<string>(defaultTeacherEmail);
   const [operatorName, setOperatorName] = useState<string>(() => {
     try {
       return localStorage.getItem(OPERATOR_KEY) || '';
@@ -99,6 +115,10 @@ function TeacherApp() {
   }, []);
 
   const [db, setDb] = useState<SportsDatabase | null>(null);
+  const dbRef = useRef<SportsDatabase | null>(null);
+  useEffect(() => {
+    dbRef.current = db;
+  }, [db]);
   const [page, setPage] = useState<PageKey>('dashboard');
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
@@ -147,6 +167,41 @@ function TeacherApp() {
   }, [refreshServerInfo]);
 
   useEffect(() => {
+    if (firebaseMode) {
+      let active = true;
+      void fetchFirebasePublicMeta().then((meta) => {
+        if (!active) return;
+        setAuth((prev) => ({
+          authRequired: true,
+          authenticated: prev?.authenticated ?? false,
+          storageMode: 'firebase',
+          schoolName: meta.schoolName || prev?.schoolName || '小學陸運會綜合管理系統',
+          meetTitle: meta.meetTitle || prev?.meetTitle || '',
+        }));
+      });
+      const unsubAuth = subscribeFirebaseAuth((user) => {
+        if (!active) return;
+        setAuth((prev) => ({
+          authRequired: true,
+          authenticated: Boolean(user),
+          storageMode: 'firebase',
+          schoolName: prev?.schoolName || '小學陸運會綜合管理系統',
+          meetTitle: prev?.meetTitle || '',
+        }));
+        if (!user) {
+          setDb(null);
+        }
+      });
+      const unsubConn = subscribeFirebaseConnection((connected) => {
+        if (active) setFirebaseOnline(connected);
+      });
+      return () => {
+        active = false;
+        unsubAuth();
+        unsubConn();
+      };
+    }
+
     (async () => {
       const status = await fetchAuthStatus();
       setAuth(status);
@@ -154,7 +209,51 @@ function TeacherApp() {
         await bootData();
       }
     })();
-  }, [bootData]);
+  }, [bootData, firebaseMode]);
+
+  // Firebase 模式：登入後立即建立 WebSocket 即時監聽（取代輪詢，毫秒級同步並保護本地未確認編輯行）
+  useEffect(() => {
+    if (!firebaseMode || !auth?.authenticated) return;
+    let seeded = false;
+    void refreshServerInfo();
+    const unsub = subscribePrivateDatabase(
+      (fresh) => {
+        if (!fresh) {
+          if (!seeded) {
+            seeded = true;
+            const demo = createDemoDatabase();
+            setDb(demo);
+            lastUpdatedAtRef.current = demo.updatedAt;
+            void saveDatabase(demo);
+          }
+          return;
+        }
+        lastUpdatedAtRef.current = fresh.updatedAt || null;
+        setDb((cur) => {
+          if (!cur) return fresh;
+          const localLaneMap = new Map(cur.laneResults.map((r) => [r.id, r]));
+          const mergedLaneResults = fresh.laneResults.map((srvRow) => {
+            const editSeq = rowEditSeqRef.current.get(srvRow.id) || 0;
+            const ackSeq = ackedRowSeqRef.current.get(srvRow.id) || 0;
+            const hasPending = pendingRowsByEventRef.current.get(srvRow.eventCode)?.has(srvRow.id);
+            if ((editSeq > ackSeq || hasPending) && localLaneMap.has(srvRow.id)) {
+              return localLaneMap.get(srvRow.id)!;
+            }
+            return srvRow;
+          });
+          return {
+            ...fresh,
+            laneResults: mergedLaneResults,
+          };
+        });
+      },
+      (err) => {
+        console.error('[Firebase RTDB] 即時同步錯誤:', err);
+        setSaveState('error');
+      }
+    );
+    return () => unsub();
+  }, [auth?.authenticated, firebaseMode, refreshServerInfo]);
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -165,6 +264,22 @@ function TeacherApp() {
     }
     updateOperatorName(operatorName);
     setLoginBusy(true);
+    if (firebaseMode) {
+      const targetEmail = (defaultTeacherEmail || loginEmail).trim();
+      if (!targetEmail) {
+        setLoginBusy(false);
+        setLoginError('請輸入老師登入電郵地址');
+        return;
+      }
+      const res = await loginFirebaseTeacher(targetEmail, loginPwd);
+      setLoginBusy(false);
+      if (!res.ok) {
+        setLoginError(res.error || '登入失敗');
+        return;
+      }
+      setLoginPwd('');
+      return;
+    }
     const res = await loginAdmin(loginPwd);
     setLoginBusy(false);
     if (!res.ok) {
@@ -183,6 +298,11 @@ function TeacherApp() {
   };
 
   const handleLogout = async () => {
+    if (firebaseMode) {
+      await logoutFirebaseTeacher();
+      setDb(null);
+      return;
+    }
     await logoutAdmin();
     setDb(null);
     setAuth((prev) => (prev ? { ...prev, authenticated: false } : prev));
@@ -191,14 +311,16 @@ function TeacherApp() {
   // 智慧合併雲端最新資料庫：即使游標正停在輸入框，也即時拉入其他老師的新成績，只保護本機未確認的行！
   const syncFromServer = useCallback(async (force = false) => {
     if (!force && (isSavingRef.current || inFlightCountRef.current > 0)) return;
-    const meta = await fetchDbMeta();
-    if (!meta || !meta.exists || !meta.updatedAt) return;
-    if (!force && lastUpdatedAtRef.current && meta.updatedAt === lastUpdatedAtRef.current) return;
+    if (!firebaseMode) {
+      const meta = await fetchDbMeta();
+      if (!meta || !meta.exists || !meta.updatedAt) return;
+      if (!force && lastUpdatedAtRef.current && meta.updatedAt === lastUpdatedAtRef.current) return;
+    }
 
     const fresh = await loadDatabase();
     if (!fresh) return;
 
-    lastUpdatedAtRef.current = fresh.updatedAt || meta.updatedAt;
+    lastUpdatedAtRef.current = fresh.updatedAt || null;
     setDb((cur) => {
       if (!cur) return fresh;
       const localLaneMap = new Map(cur.laneResults.map((r) => [r.id, r]));
@@ -218,14 +340,15 @@ function TeacherApp() {
     });
   }, []);
 
-  // 多機自動同步：每 3 秒檢查伺服器版本時間戳，即使游標停在輸入框也能即時看到其他老師的新成績！
+  // 多機自動同步：非 Firebase 模式每 3 秒檢查伺服器版本時間戳（Firebase 模式已改由 WebSocket 即時推送）
   useEffect(() => {
+    if (firebaseMode) return;
     if (!auth || (auth.authRequired && !auth.authenticated)) return;
     const timer = window.setInterval(() => {
       void syncFromServer(false);
     }, 3000);
     return () => window.clearInterval(timer);
-  }, [auth, syncFromServer]);
+  }, [auth, firebaseMode, syncFromServer]);
 
   const updateDb = useCallback((updater: (prev: SportsDatabase) => SportsDatabase) => {
     setDb((prev) => {
@@ -304,7 +427,38 @@ function TeacherApp() {
 
         inFlightCountRef.current += 1;
         const doSend = async () => {
-          const res = await patchEventRowsAtomic(eventCode, batchRows, currentOp);
+          let res: {
+            ok: boolean;
+            updatedAt?: string;
+            laneResults?: LaneResult[];
+            newLogs?: SportsDatabase['auditLogs'];
+          };
+          if (firebaseMode) {
+            try {
+              const snapshot = dbRef.current;
+              const prevEventRows = (snapshot?.laneResults || []).filter(
+                (r) => r.eventCode === eventCode
+              );
+              const ev = snapshot?.events.find((e) => e.code === eventCode);
+              const fbRes = await patchEventRowsFirebase(
+                eventCode,
+                batchRows,
+                prevEventRows,
+                ev,
+                currentOp,
+                snapshot?.config.publicPortalEnabled !== false
+              );
+              res = {
+                ok: fbRes.ok,
+                updatedAt: fbRes.updatedAt,
+                newLogs: fbRes.newLogs,
+              };
+            } catch {
+              res = { ok: false };
+            }
+          } else {
+            res = await patchEventRowsAtomic(eventCode, batchRows, currentOp);
+          }
           inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
           if (res.ok) {
             if (res.updatedAt) lastUpdatedAtRef.current = res.updatedAt;
@@ -397,7 +551,36 @@ function TeacherApp() {
         isSavingRef.current = true;
         if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
         const doSave = async () => {
-          const res = await saveEventResultsAtomic(eventCode, nextEventRows, currentOp);
+          let res: {
+            ok: boolean;
+            updatedAt?: string;
+            laneResults?: LaneResult[];
+            newLogs?: SportsDatabase['auditLogs'];
+          };
+          if (firebaseMode) {
+            try {
+              const prevEventRows = prev.laneResults.filter((r) => r.eventCode === eventCode);
+              const ev = prev.events.find((e) => e.code === eventCode);
+              const fbRes = await replaceEventResultsFirebase(
+                eventCode,
+                nextEventRows,
+                prevEventRows,
+                ev,
+                currentOp,
+                prev.config.publicPortalEnabled !== false
+              );
+              res = {
+                ok: fbRes.ok,
+                updatedAt: fbRes.updatedAt,
+                laneResults: fbRes.stampedRows,
+                newLogs: fbRes.newLogs,
+              };
+            } catch {
+              res = { ok: false };
+            }
+          } else {
+            res = await saveEventResultsAtomic(eventCode, nextEventRows, currentOp);
+          }
           isSavingRef.current = false;
           if (res.ok) {
             if (res.updatedAt) lastUpdatedAtRef.current = res.updatedAt;
@@ -454,7 +637,16 @@ function TeacherApp() {
       setSaveState('saving');
       isSavingRef.current = true;
       const doMutate = async () => {
-        const res = await mutateEntriesAtomic(ops);
+        let res: { ok: boolean; updatedAt?: string; entries?: EntryRecord[] };
+        if (firebaseMode) {
+          try {
+            res = await mutateEntriesFirebase(ops);
+          } catch {
+            res = { ok: false };
+          }
+        } else {
+          res = await mutateEntriesAtomic(ops);
+        }
         isSavingRef.current = false;
         if (res.ok) {
           if (res.updatedAt) lastUpdatedAtRef.current = res.updatedAt;
@@ -516,6 +708,21 @@ function TeacherApp() {
                 className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm focus:border-blue-500 focus:outline-none"
               />
             </div>
+            {firebaseMode && !defaultTeacherEmail && (
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  老師登入電郵（Firebase Auth）
+                </label>
+                <input
+                  type="email"
+                  required
+                  placeholder="teacher@school.edu.hk"
+                  value={loginEmail}
+                  onChange={(e) => setLoginEmail(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+            )}
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-slate-700">老師登入密碼</label>
               <input
@@ -612,11 +819,20 @@ function TeacherApp() {
                   ? '同步失敗，請按重試'
                   : '資料已自動安全儲存'}
             </div>
-            {serverInfo?.storageMode === 'postgres' && (
+            {firebaseMode ? (
+              <div
+                className={`mt-1 flex items-center gap-1 text-[11px] font-medium ${
+                  firebaseOnline ? 'text-emerald-600' : 'text-amber-600'
+                }`}
+              >
+                <Cloud className="h-3 w-3" />
+                {firebaseOnline ? 'Firebase 即時同步中' : '離線暫存中（恢復連線自動同步）'}
+              </div>
+            ) : serverInfo?.storageMode === 'postgres' ? (
               <div className="mt-1 flex items-center gap-1 text-[11px] font-medium text-blue-600">
                 <Cloud className="h-3 w-3" /> 雲端資料庫安全同步中
               </div>
-            )}
+            ) : null}
             <div className="mt-2 flex items-center justify-between rounded-lg bg-slate-100 px-2.5 py-1.5 text-[11px]">
               <span className="truncate font-semibold text-slate-700">
                 操作者：{operatorName || '未填姓名'}

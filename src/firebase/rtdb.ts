@@ -1,0 +1,758 @@
+import {
+  get,
+  onValue,
+  ref,
+  set,
+  update,
+  type Unsubscribe,
+} from 'firebase/database';
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import type {
+  AuditLogEntry,
+  EntryRecord,
+  LaneResult,
+  SchoolConfig,
+  SportEvent,
+  SportsDatabase,
+} from '../types.ts';
+import type { PublicMeetPayload } from '../api.ts';
+import { recalculateEventResults } from '../engine/sportsEngine.ts';
+import { getFirebaseAuth, getFirebaseDb } from './config.ts';
+
+const ROOT_PATH = 'sportsday';
+const PRIVATE_PATH = `${ROOT_PATH}/private`;
+const PUBLIC_PATH = `${ROOT_PATH}/public`;
+const META_PATH = `${ROOT_PATH}/meta`;
+const BACKUPS_PATH = `${ROOT_PATH}/backups`;
+
+/**
+ * Firebase Realtime Database 鍵名不可包含 . # $ [ ] /
+ * 此編碼函數將非法字元轉為安全的十六進位轉義，確保中文項目代碼或 .json 檔名皆合法。
+ */
+export function toRtdbKey(raw: string): string {
+  return String(raw || '_empty_').replace(/[%./#$\[\]]/g, (ch) => {
+    const hex = ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0');
+    return `_${hex}_`;
+  });
+}
+
+/**
+ * Firebase Realtime Database 寫入時不允許 undefined 值，遞迴清除之。
+ */
+export function stripUndefined<T>(input: T): T {
+  if (input === null || input === undefined) return input;
+  if (Array.isArray(input)) {
+    return input.map((item) => stripUndefined(item)) as unknown as T;
+  }
+  if (typeof input === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefined(v);
+      }
+    }
+    return out as T;
+  }
+  return input;
+}
+
+function fromRtdbCollection<T>(val: Record<string, T> | T[] | null | undefined): T[] {
+  if (!val) return [];
+  if (Array.isArray(val)) return val.filter((x): x is T => x !== null && x !== undefined);
+  return Object.values(val).filter((x): x is T => x !== null && x !== undefined);
+}
+
+function entryKey(studentId: string, eventCode: string): string {
+  return toRtdbKey(`${studentId}__${eventCode}`);
+}
+
+function buildPublicConfig(config: SchoolConfig) {
+  return stripUndefined({
+    schoolName: config.schoolName,
+    meetTitle: config.meetTitle,
+    schoolYear: config.schoolYear,
+    heatsDate: config.heatsDate,
+    finalsDate: config.finalsDate,
+    venue: config.venue,
+    numLanes: config.numLanes,
+    houses: config.houses || [],
+    // 以下為公開計分規則，供家長看台在多人併發寫入時即時重算準確名次與總分（不含任何私隱）
+    positionScores: config.positionScores || [9, 7, 6, 5, 4, 3, 2, 1],
+    newRecordBonus: config.newRecordBonus ?? 0,
+    equalRecordBonus: config.equalRecordBonus ?? 0,
+    standardBonus: config.standardBonus ?? 0,
+    participationBonus: config.participationBonus ?? 0,
+    absentPenalty: config.absentPenalty ?? 0,
+    relayDoublePoints: Boolean(config.relayDoublePoints),
+  });
+}
+
+function buildPublicEvent(e: SportEvent) {
+  return stripUndefined({
+    code: e.code,
+    name: e.name,
+    grade: e.grade,
+    type: e.type,
+    sex: e.sex,
+    round: e.round,
+    isRelay: e.isRelay,
+    classScore: e.classScore,
+    houseScore: e.houseScore,
+    selfScore: e.selfScore,
+    doublePoints: e.doublePoints,
+    record: e.record,
+    recordHolder: e.recordHolder,
+    recordYear: e.recordYear,
+    standard: e.standard,
+  });
+}
+
+function buildPublicLaneResult(r: LaneResult) {
+  return stripUndefined({
+    id: r.id,
+    eventCode: r.eventCode,
+    heatNum: r.heatNum,
+    laneNo: r.laneNo,
+    className: r.className,
+    classNo: r.classNo,
+    cname: r.cname,
+    runners: r.runners
+      ? r.runners.map((rn) =>
+          stripUndefined({
+            cname: rn.cname,
+            className: rn.className,
+            classNo: rn.classNo,
+          })
+        )
+      : undefined,
+    sex: r.sex,
+    house: r.house,
+    grade: r.grade,
+    attempts: r.attempts,
+    record: r.record,
+    status: r.status,
+    checkedIn: Boolean(r.checkedIn),
+    heatPos: r.heatPos,
+    finalPos: r.finalPos,
+    isNewRecord: Boolean(r.isNewRecord),
+    isEqualRecord: Boolean(r.isEqualRecord),
+    isStandard: Boolean(r.isStandard),
+    posScore: r.posScore || 0,
+    recScore: r.recScore || 0,
+    stdScore: r.stdScore || 0,
+    partScore: r.partScore || 0,
+    absScore: r.absScore || 0,
+    totalScore: r.totalScore || 0,
+    remarks: r.remarks || '',
+  });
+}
+
+function buildLaneResultsMap(
+  laneResults: LaneResult[],
+  mapper: (r: LaneResult) => unknown
+): Record<string, Record<string, unknown>> {
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const r of laneResults) {
+    const evKey = toRtdbKey(r.eventCode);
+    const rowKey = toRtdbKey(r.id);
+    if (!out[evKey]) out[evKey] = {};
+    out[evKey][rowKey] = mapper(r);
+  }
+  return out;
+}
+
+function buildEntriesMap(entries: EntryRecord[]): Record<string, EntryRecord> {
+  const out: Record<string, EntryRecord> = {};
+  for (const e of entries) {
+    out[entryKey(e.studentId, e.eventCode)] = stripUndefined(e);
+  }
+  return out;
+}
+
+function buildAuditLogsMap(logs: AuditLogEntry[]): Record<string, AuditLogEntry> {
+  const out: Record<string, AuditLogEntry> = {};
+  for (const log of logs.slice(0, 1000)) {
+    out[toRtdbKey(log.id)] = stripUndefined(log);
+  }
+  return out;
+}
+
+function buildAuditLogsForRowChanges(
+  eventCode: string,
+  eventName: string,
+  changedRows: LaneResult[],
+  prevRows: LaneResult[],
+  operatorName: string,
+  nowIso: string
+): { stampedRows: LaneResult[]; newLogs: AuditLogEntry[] } {
+  const teacher = (operatorName || '').trim() || '未具名老師';
+  const prevMap = new Map(prevRows.map((r) => [r.id, r]));
+  const newLogs: AuditLogEntry[] = [];
+  let lockChanged: 'LOCK' | 'UNLOCK' | null = null;
+
+  const stampedRows = changedRows.map((patch) => {
+    const prev = prevMap.get(patch.id);
+    if (!prev) {
+      return { ...patch, updatedBy: patch.updatedBy || teacher, updatedAt: patch.updatedAt || nowIso };
+    }
+
+    const prevRec = String(prev.record || '');
+    const nextRec = String(patch.record || '');
+    const prevStatus = String(prev.status || '');
+    const nextStatus = String(patch.status || '');
+    const prevAttempts = JSON.stringify(prev.attempts || []);
+    const nextAttempts = JSON.stringify(patch.attempts || []);
+    const prevChecked = Boolean(prev.checkedIn);
+    const nextChecked = Boolean(patch.checkedIn);
+    const prevLocked = Boolean(prev.locked);
+    const nextLocked = Boolean(patch.locked);
+
+    if (prevLocked !== nextLocked) {
+      lockChanged = nextLocked ? 'LOCK' : 'UNLOCK';
+    }
+
+    const changes: string[] = [];
+    if (prevRec !== nextRec) {
+      changes.push(`成績「${prevRec || '空白'}」→「${nextRec || '空白'}」`);
+    }
+    if (prevAttempts !== nextAttempts && patch.attempts) {
+      changes.push(`試跳/擲 [${patch.attempts.map((a) => a || '-').join(', ')}]`);
+    }
+    if (prevStatus !== nextStatus && !(prevRec !== nextRec && nextStatus === 'OK')) {
+      changes.push(`狀態「${prevStatus || '未定'}」→「${nextStatus || '清除'}」`);
+    }
+    if (prevChecked !== nextChecked) {
+      changes.push(nextChecked ? '檢錄報到 ✓' : '取消報到');
+    }
+
+    if (changes.length > 0) {
+      const targetLabel = `${patch.className || ''}${patch.classNo ? `(${patch.classNo})` : ''} ${patch.cname || ''}`.trim();
+      const action: AuditLogEntry['action'] =
+        prevRec !== nextRec || prevAttempts !== nextAttempts
+          ? 'RESULT_EDIT'
+          : prevStatus !== nextStatus
+            ? 'STATUS_CHANGE'
+            : 'MARSHALLING';
+      newLogs.push({
+        id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: nowIso,
+        teacher,
+        action,
+        eventCode,
+        eventName,
+        targetLabel,
+        detail: changes.join('；'),
+      });
+      return { ...patch, updatedBy: teacher, updatedAt: nowIso };
+    }
+
+    return {
+      ...patch,
+      updatedBy: prev.updatedBy || patch.updatedBy,
+      updatedAt: prev.updatedAt || patch.updatedAt,
+    };
+  });
+
+  if (lockChanged) {
+    newLogs.push({
+      id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: nowIso,
+      teacher,
+      action: lockChanged,
+      eventCode,
+      eventName,
+      targetLabel: '整個項目',
+      detail: lockChanged === 'LOCK' ? '鎖定此項目成績（防止修改）' : '解鎖此項目成績（允許修改）',
+    });
+  }
+
+  return { stampedRows, newLogs };
+}
+
+function recalculateAllEvents(
+  events: SportEvent[],
+  rawLaneResults: LaneResult[],
+  config: SchoolConfig
+): LaneResult[] {
+  const byEvent = new Map<string, LaneResult[]>();
+  for (const r of rawLaneResults) {
+    if (!byEvent.has(r.eventCode)) byEvent.set(r.eventCode, []);
+    byEvent.get(r.eventCode)!.push(r);
+  }
+  const eventMap = new Map(events.map((e) => [e.code, e]));
+  const out: LaneResult[] = [];
+  for (const [evCode, rows] of byEvent.entries()) {
+    const ev = eventMap.get(evCode);
+    if (ev) {
+      out.push(...recalculateEventResults(ev, rows, config));
+    } else {
+      out.push(...rows);
+    }
+  }
+  return out;
+}
+
+function parsePrivateSnapshot(raw: Record<string, unknown> | null): SportsDatabase | null {
+  if (!raw || !raw.config) return null;
+  const config = raw.config as SchoolConfig;
+  const events = fromRtdbCollection<SportEvent>(raw.events as SportEvent[] | Record<string, SportEvent>);
+  const students = fromRtdbCollection<SportsDatabase['students'][number]>(
+    raw.students as SportsDatabase['students'] | Record<string, SportsDatabase['students'][number]>
+  );
+  const entries = fromRtdbCollection<EntryRecord>(
+    raw.entries as EntryRecord[] | Record<string, EntryRecord>
+  );
+  const programme = fromRtdbCollection<SportsDatabase['programme'][number]>(
+    raw.programme as SportsDatabase['programme'] | Record<string, SportsDatabase['programme'][number]>
+  );
+
+  // laneResults 在 RTDB 以 { [evKey]: { [rowKey]: LaneResult } } 存放，相容舊陣列格式
+  const rawLanesNode = raw.laneResults as
+    | LaneResult[]
+    | Record<string, Record<string, LaneResult> | LaneResult[]>
+    | undefined;
+  let flatLanes: LaneResult[] = [];
+  if (Array.isArray(rawLanesNode)) {
+    flatLanes = rawLanesNode.filter(Boolean);
+  } else if (rawLanesNode && typeof rawLanesNode === 'object') {
+    for (const evGroup of Object.values(rawLanesNode)) {
+      flatLanes.push(...fromRtdbCollection<LaneResult>(evGroup));
+    }
+  }
+
+  // 即時重算全項目名次、破紀錄與得分，確保多人同毫秒行級寫入後排名 100% 一致
+  const laneResults = recalculateAllEvents(events, flatLanes, config);
+
+  const auditLogs = fromRtdbCollection<AuditLogEntry>(
+    raw.auditLogs as AuditLogEntry[] | Record<string, AuditLogEntry>
+  )
+    .sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''))
+    .slice(0, 1000);
+
+  return {
+    version: Number(raw.version) || 1,
+    updatedAt: String(raw.updatedAt || new Date().toISOString()),
+    config,
+    students,
+    events,
+    entries,
+    programme,
+    laneResults,
+    brokenRecords: fromRtdbCollection(raw.brokenRecords as SportsDatabase['brokenRecords']),
+    serviceTeams: fromRtdbCollection(raw.serviceTeams as SportsDatabase['serviceTeams']),
+    archives: fromRtdbCollection(raw.archives as SportsDatabase['archives']),
+    auditLogs,
+  };
+}
+
+function parsePublicSnapshot(raw: Record<string, unknown> | null): PublicMeetPayload {
+  if (!raw) return { enabled: false, ready: false };
+  if (raw.enabled === false) {
+    return {
+      enabled: false,
+      ready: true,
+      schoolName: (raw.config as { schoolName?: string } | undefined)?.schoolName,
+    };
+  }
+  const config = raw.config as (PublicMeetPayload['config'] & Partial<SchoolConfig>) | undefined;
+  const events = fromRtdbCollection<
+    NonNullable<PublicMeetPayload['events']>[number] & Partial<SportEvent>
+  >(raw.events as Record<string, NonNullable<PublicMeetPayload['events']>[number]>);
+  const programme = fromRtdbCollection<NonNullable<PublicMeetPayload['programme']>[number]>(
+    raw.programme as Record<string, NonNullable<PublicMeetPayload['programme']>[number]>
+  );
+
+  const rawLanesNode = raw.laneResults as
+    | LaneResult[]
+    | Record<string, Record<string, LaneResult> | LaneResult[]>
+    | undefined;
+  let flatLanes: LaneResult[] = [];
+  if (Array.isArray(rawLanesNode)) {
+    flatLanes = rawLanesNode.filter(Boolean);
+  } else if (rawLanesNode && typeof rawLanesNode === 'object') {
+    for (const evGroup of Object.values(rawLanesNode)) {
+      flatLanes.push(...fromRtdbCollection<LaneResult>(evGroup));
+    }
+  }
+
+  // 家長端也用同一套純計算引擎即時重算名次與得分，多人併發錄入時即時準確
+  let normalizedLanes = flatLanes;
+  if (config && events.length > 0 && flatLanes.length > 0) {
+    const calcConfig = {
+      positionScores: config.positionScores || [9, 7, 6, 5, 4, 3, 2, 1],
+      newRecordBonus: config.newRecordBonus ?? 0,
+      equalRecordBonus: config.equalRecordBonus ?? 0,
+      standardBonus: config.standardBonus ?? 0,
+      participationBonus: config.participationBonus ?? 0,
+      absentPenalty: config.absentPenalty ?? 0,
+      relayDoublePoints: Boolean(config.relayDoublePoints),
+    } as SchoolConfig;
+    normalizedLanes = recalculateAllEvents(events as SportEvent[], flatLanes, calcConfig);
+  }
+
+  return {
+    enabled: true,
+    ready: true,
+    updatedAt: String(raw.updatedAt || ''),
+    config,
+    programme,
+    events,
+    laneResults: normalizedLanes.map((r) => ({
+      id: r.id,
+      eventCode: r.eventCode,
+      heatNum: r.heatNum,
+      laneNo: r.laneNo,
+      className: r.className,
+      classNo: r.classNo,
+      cname: r.cname,
+      runners: r.runners,
+      sex: r.sex,
+      house: r.house,
+      grade: r.grade,
+      record: r.record || '',
+      status: r.status || '',
+      checkedIn: Boolean(r.checkedIn),
+      heatPos: r.heatPos,
+      finalPos: r.finalPos,
+      isNewRecord: Boolean(r.isNewRecord),
+      totalScore: r.totalScore || 0,
+      remarks: r.remarks || '',
+    })),
+  };
+}
+
+// =========================
+// Firebase Authentication
+// =========================
+
+export function subscribeFirebaseAuth(cb: (user: User | null) => void): Unsubscribe {
+  return onAuthStateChanged(getFirebaseAuth(), cb);
+}
+
+export async function loginFirebaseTeacher(
+  email: string,
+  password: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    await signInWithEmailAndPassword(getFirebaseAuth(), email.trim(), password);
+    return { ok: true };
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code || '';
+    if (
+      code === 'auth/invalid-credential' ||
+      code === 'auth/wrong-password' ||
+      code === 'auth/user-not-found'
+    ) {
+      return { ok: false, error: '帳號或密碼不正確，請重新輸入' };
+    }
+    if (code === 'auth/invalid-email') {
+      return { ok: false, error: '請輸入有效的老師登入電郵地址' };
+    }
+    if (code === 'auth/too-many-requests') {
+      return { ok: false, error: '嘗試次數過多，請稍後再試' };
+    }
+    return { ok: false, error: `Firebase 登入失敗：${(err as Error)?.message || code}` };
+  }
+}
+
+export async function logoutFirebaseTeacher(): Promise<void> {
+  await signOut(getFirebaseAuth());
+}
+
+export async function fetchFirebasePublicMeta(): Promise<{
+  schoolName?: string;
+  meetTitle?: string;
+  updatedAt?: string;
+}> {
+  try {
+    const snap = await get(ref(getFirebaseDb(), META_PATH));
+    if (!snap.exists()) return {};
+    return (snap.val() || {}) as { schoolName?: string; meetTitle?: string; updatedAt?: string };
+  } catch {
+    return {};
+  }
+}
+
+// =========================
+// 即時連線狀態 & 訂閱
+// =========================
+
+export function subscribeFirebaseConnection(cb: (connected: boolean) => void): Unsubscribe {
+  const connRef = ref(getFirebaseDb(), '.info/connected');
+  return onValue(connRef, (snap) => {
+    cb(Boolean(snap.val()));
+  });
+}
+
+export function subscribePrivateDatabase(
+  onData: (db: SportsDatabase | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const dbRef = ref(getFirebaseDb(), PRIVATE_PATH);
+  return onValue(
+    dbRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(parsePrivateSnapshot(snap.val() as Record<string, unknown>));
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribePublicMeet(
+  onData: (payload: PublicMeetPayload) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const pubRef = ref(getFirebaseDb(), PUBLIC_PATH);
+  return onValue(
+    pubRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onData({ enabled: false, ready: false });
+        return;
+      }
+      onData(parsePublicSnapshot(snap.val() as Record<string, unknown>));
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+// =========================
+// 讀取與寫入操作
+// =========================
+
+export async function loadPrivateDatabaseOnce(): Promise<SportsDatabase | null> {
+  const snap = await get(ref(getFirebaseDb(), PRIVATE_PATH));
+  if (!snap.exists()) return null;
+  return parsePrivateSnapshot(snap.val() as Record<string, unknown>);
+}
+
+export async function writeFullDatabaseFirebase(db: SportsDatabase): Promise<{ ok: boolean; updatedAt: string }> {
+  const nowIso = new Date().toISOString();
+  const payload: SportsDatabase = { ...db, updatedAt: nowIso };
+  const publicEnabled = payload.config.publicPortalEnabled !== false;
+
+  const privateNode = stripUndefined({
+    version: payload.version || 1,
+    updatedAt: nowIso,
+    config: payload.config,
+    students: payload.students || [],
+    events: payload.events || [],
+    entries: buildEntriesMap(payload.entries || []),
+    programme: payload.programme || [],
+    laneResults: buildLaneResultsMap(payload.laneResults || [], (r) => stripUndefined(r)),
+    brokenRecords: payload.brokenRecords || [],
+    serviceTeams: payload.serviceTeams || [],
+    archives: payload.archives || [],
+    auditLogs: buildAuditLogsMap(payload.auditLogs || []),
+  });
+
+  const publicNode = stripUndefined({
+    enabled: publicEnabled,
+    updatedAt: nowIso,
+    config: buildPublicConfig(payload.config),
+    programme: publicEnabled ? payload.programme || [] : [],
+    events: publicEnabled ? (payload.events || []).map(buildPublicEvent) : [],
+    laneResults: publicEnabled
+      ? buildLaneResultsMap(payload.laneResults || [], buildPublicLaneResult)
+      : {},
+  });
+
+  const metaNode = stripUndefined({
+    updatedAt: nowIso,
+    schoolName: payload.config.schoolName || '小學陸運會綜合管理系統',
+    meetTitle: payload.config.meetTitle || '',
+    publicPortalEnabled: publicEnabled,
+  });
+
+  await update(ref(getFirebaseDb()), {
+    [PRIVATE_PATH]: privateNode,
+    [PUBLIC_PATH]: publicNode,
+    [META_PATH]: metaNode,
+  });
+
+  return { ok: true, updatedAt: nowIso };
+}
+
+/**
+ * 行級別多路徑原子寫入：
+ * 只更新改動的單一／數筆運動員 row，絕不覆蓋其他老師同毫秒編輯的同項目其他學生；
+ * 且完全相容 Firebase SDK 離線佇列，斷線重連自動同步！
+ */
+export async function patchEventRowsFirebase(
+  eventCode: string,
+  changedRows: LaneResult[],
+  prevEventRows: LaneResult[],
+  event: SportEvent | undefined,
+  operatorName: string,
+  publicPortalEnabled: boolean
+): Promise<{
+  ok: boolean;
+  updatedAt: string;
+  stampedRows: LaneResult[];
+  newLogs: AuditLogEntry[];
+}> {
+  const nowIso = new Date().toISOString();
+  const evKey = toRtdbKey(eventCode);
+  const { stampedRows, newLogs } = buildAuditLogsForRowChanges(
+    eventCode,
+    event?.name || eventCode,
+    changedRows,
+    prevEventRows,
+    operatorName,
+    nowIso
+  );
+
+  const updates: Record<string, unknown> = {
+    [`${PRIVATE_PATH}/updatedAt`]: nowIso,
+    [`${PUBLIC_PATH}/updatedAt`]: nowIso,
+    [`${META_PATH}/updatedAt`]: nowIso,
+  };
+
+  for (const row of stampedRows) {
+    const rowKey = toRtdbKey(row.id);
+    updates[`${PRIVATE_PATH}/laneResults/${evKey}/${rowKey}`] = stripUndefined(row);
+    if (publicPortalEnabled) {
+      updates[`${PUBLIC_PATH}/laneResults/${evKey}/${rowKey}`] = buildPublicLaneResult(row);
+    }
+  }
+
+  for (const log of newLogs) {
+    updates[`${PRIVATE_PATH}/auditLogs/${toRtdbKey(log.id)}`] = stripUndefined(log);
+  }
+
+  await update(ref(getFirebaseDb()), updates);
+  return { ok: true, updatedAt: nowIso, stampedRows, newLogs };
+}
+
+/**
+ * 單一項目整組替換（用於晉級決賽等產生全新名單之操作）
+ */
+export async function replaceEventResultsFirebase(
+  eventCode: string,
+  nextEventRows: LaneResult[],
+  prevEventRows: LaneResult[],
+  event: SportEvent | undefined,
+  operatorName: string,
+  publicPortalEnabled: boolean
+): Promise<{
+  ok: boolean;
+  updatedAt: string;
+  stampedRows: LaneResult[];
+  newLogs: AuditLogEntry[];
+}> {
+  const nowIso = new Date().toISOString();
+  const evKey = toRtdbKey(eventCode);
+  const { stampedRows, newLogs } = buildAuditLogsForRowChanges(
+    eventCode,
+    event?.name || eventCode,
+    nextEventRows,
+    prevEventRows,
+    operatorName,
+    nowIso
+  );
+
+  const privateEventMap: Record<string, unknown> = {};
+  const publicEventMap: Record<string, unknown> = {};
+  for (const row of stampedRows) {
+    const rowKey = toRtdbKey(row.id);
+    privateEventMap[rowKey] = stripUndefined(row);
+    publicEventMap[rowKey] = buildPublicLaneResult(row);
+  }
+
+  const updates: Record<string, unknown> = {
+    [`${PRIVATE_PATH}/updatedAt`]: nowIso,
+    [`${PUBLIC_PATH}/updatedAt`]: nowIso,
+    [`${META_PATH}/updatedAt`]: nowIso,
+    [`${PRIVATE_PATH}/laneResults/${evKey}`]:
+      Object.keys(privateEventMap).length > 0 ? privateEventMap : null,
+  };
+
+  if (publicPortalEnabled) {
+    updates[`${PUBLIC_PATH}/laneResults/${evKey}`] =
+      Object.keys(publicEventMap).length > 0 ? publicEventMap : null;
+  }
+
+  for (const log of newLogs) {
+    updates[`${PRIVATE_PATH}/auditLogs/${toRtdbKey(log.id)}`] = stripUndefined(log);
+  }
+
+  await update(ref(getFirebaseDb()), updates);
+  return { ok: true, updatedAt: nowIso, stampedRows, newLogs };
+}
+
+/**
+ * 報名系統原子增刪：只對新增或移除的 studentId__eventCode 節點做多路徑更新，多位班主任同時報名絕不互蓋。
+ */
+export async function mutateEntriesFirebase(ops: {
+  add?: EntryRecord[];
+  remove?: Array<{ studentId: string; eventCode: string }>;
+}): Promise<{ ok: boolean; updatedAt: string }> {
+  const nowIso = new Date().toISOString();
+  const updates: Record<string, unknown> = {
+    [`${PRIVATE_PATH}/updatedAt`]: nowIso,
+    [`${META_PATH}/updatedAt`]: nowIso,
+  };
+
+  for (const r of ops.remove || []) {
+    updates[`${PRIVATE_PATH}/entries/${entryKey(r.studentId, r.eventCode)}`] = null;
+  }
+  for (const a of ops.add || []) {
+    updates[`${PRIVATE_PATH}/entries/${entryKey(a.studentId, a.eventCode)}`] = stripUndefined(a);
+  }
+
+  await update(ref(getFirebaseDb()), updates);
+  return { ok: true, updatedAt: nowIso };
+}
+
+// =========================
+// 雲端備份與還原
+// =========================
+
+export async function listFirebaseBackups(): Promise<string[]> {
+  const snap = await get(ref(getFirebaseDb(), BACKUPS_PATH));
+  if (!snap.exists()) return [];
+  const raw = snap.val() as Record<string, { filename?: string; createdAt?: string }>;
+  return Object.values(raw)
+    .filter((b) => Boolean(b?.filename))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+    .slice(0, 20)
+    .map((b) => String(b.filename));
+}
+
+export async function createFirebaseBackup(db: SportsDatabase): Promise<string> {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const filename = `sportsday-backup-${stamp}.json`;
+  const key = toRtdbKey(filename);
+  await set(
+    ref(getFirebaseDb(), `${BACKUPS_PATH}/${key}`),
+    stripUndefined({
+      filename,
+      createdAt: new Date().toISOString(),
+      data: db,
+    })
+  );
+  return filename;
+}
+
+export async function restoreFirebaseBackup(filename: string): Promise<SportsDatabase | null> {
+  const key = toRtdbKey(filename);
+  const snap = await get(ref(getFirebaseDb(), `${BACKUPS_PATH}/${key}`));
+  if (!snap.exists()) return null;
+  const entry = snap.val() as { data?: SportsDatabase };
+  if (!entry?.data) return null;
+  await writeFullDatabaseFirebase(entry.data);
+  return entry.data;
+}
