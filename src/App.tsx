@@ -52,6 +52,8 @@ import {
   setHandledAnnouncementFirebase,
   subscribeFirebaseAuth,
   subscribeFirebaseConnection,
+  subscribeHandledAnnouncements,
+  subscribeLaneResultsIncremental,
   subscribeSingleEventLanes,
 } from './firebase/rtdb.ts';
 import { createDemoDatabase } from './data/demoSeed.ts';
@@ -132,6 +134,7 @@ function TeacherApp() {
   }, [db]);
   const [page, setPage] = useState<PageKey>('dashboard');
   const [selectedRole, setSelectedRole] = useState<ResultRole | null>(null);
+  const [overviewLiveSync, setOverviewLiveSync] = useState<boolean>(true);
   const [activeEventCode, setActiveEventCode] = useState<string | null>(null);
   const [mobileMode, setMobileMode] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -322,6 +325,55 @@ function TeacherApp() {
     );
     return () => unsub();
   }, [activeEventCode, auth?.authenticated, firebaseMode]);
+
+  // Firebase 模式：司令台與觀測員啟用「單項目增量實時訂閱 (onChildChanged)」
+  // 老師改動任何項目時，RTDB 只推送該單一項目（~3-5 KB），1 秒內即時更新且極省流量！
+  useEffect(() => {
+    const isOverviewRole = selectedRole === 'COMMAND' || selectedRole === 'OBSERVER';
+    const isInResultsContext = mobileMode || page === 'results' || page === 'marshalling';
+    if (!firebaseMode || !auth?.authenticated || !isOverviewRole || !isInResultsContext || !overviewLiveSync) {
+      return;
+    }
+    const currentDb = dbRef.current;
+    if (!currentDb) return;
+
+    const unsubLanes = subscribeLaneResultsIncremental(
+      currentDb.events,
+      currentDb.config,
+      (updatedByEvent, removedEventCodes) => {
+        setDb((cur) => {
+          if (!cur) return cur;
+          const touched = new Set<string>([...updatedByEvent.keys(), ...removedEventCodes]);
+          const kept = cur.laneResults.filter((r) => !touched.has(r.eventCode));
+          const added: LaneResult[] = [];
+          for (const rows of updatedByEvent.values()) {
+            added.push(...rows);
+          }
+          return {
+            ...cur,
+            laneResults: [...kept, ...added],
+          };
+        });
+      },
+      (err) => {
+        console.error('[Firebase RTDB] 增量實時訂閱錯誤:', err);
+      }
+    );
+
+    const unsubAnn = subscribeHandledAnnouncements(
+      (handledAnnouncements) => {
+        setDb((cur) => (cur ? { ...cur, handledAnnouncements } : cur));
+      },
+      (err) => {
+        console.error('[Firebase RTDB] 已處理消息訂閱錯誤:', err);
+      }
+    );
+
+    return () => {
+      unsubLanes();
+      unsubAnn();
+    };
+  }, [auth?.authenticated, firebaseMode, mobileMode, overviewLiveSync, page, selectedRole]);
 
   // Firebase 模式：按需載入（切到「歷年檔案」才抓 archives；切到「總覽／冠軍榜」才按需刷新全體成績）
   useEffect(() => {
@@ -909,6 +961,8 @@ function TeacherApp() {
           onChangeOperatorName={updateOperatorName}
           onPatchEventRows={patchEventRows}
           onToggleAnnouncementHandled={handleToggleAnnouncementHandled}
+          overviewLiveSync={overviewLiveSync}
+          onToggleOverviewLiveSync={() => setOverviewLiveSync((v) => !v)}
           onRefreshAllLanes={handleRefreshAllLanes}
           onActiveEventChange={setActiveEventCode}
           onExitMobileMode={() => setMobileMode(false)}

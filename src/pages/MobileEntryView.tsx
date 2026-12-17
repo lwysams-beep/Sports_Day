@@ -49,6 +49,8 @@ interface MobileEntryViewProps {
     immediate?: boolean
   ) => void;
   onToggleAnnouncementHandled: (key: string, handled: boolean) => void;
+  overviewLiveSync?: boolean;
+  onToggleOverviewLiveSync?: () => void;
   onRefreshAllLanes?: () => void;
   onActiveEventChange: (eventCode: string | null) => void;
   onExitMobileMode: () => void;
@@ -65,6 +67,8 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
   onChangeOperatorName,
   onPatchEventRows,
   onToggleAnnouncementHandled,
+  overviewLiveSync = true,
+  onToggleOverviewLiveSync,
   onRefreshAllLanes,
   onActiveEventChange,
   onExitMobileMode,
@@ -445,11 +449,18 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
           <CommandDeskView
             db={db}
             operatorName={operatorName}
+            liveSyncEnabled={overviewLiveSync}
+            onToggleLiveSync={onToggleOverviewLiveSync}
             onToggleHandled={onToggleAnnouncementHandled}
             onRefreshAll={onRefreshAllLanes}
           />
         ) : selectedRole === 'OBSERVER' ? (
-          <ObserverView db={db} onRefreshAll={onRefreshAllLanes} />
+          <ObserverView
+            db={db}
+            liveSyncEnabled={overviewLiveSync}
+            onToggleLiveSync={onToggleOverviewLiveSync}
+            onRefreshAll={onRefreshAllLanes}
+          />
         ) : !selectedEvent ? (
           /* ================= 畫面 A：該崗位項目清單 ================= */
           <div className="space-y-3">

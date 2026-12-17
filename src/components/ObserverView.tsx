@@ -14,6 +14,8 @@ import { eventMatchesRole, getScoreCellColorClass, isHeatRollCallDone } from '..
 
 interface ObserverViewProps {
   db: SportsDatabase;
+  liveSyncEnabled?: boolean;
+  onToggleLiveSync?: () => void;
   onRefreshAll?: () => void;
 }
 
@@ -39,7 +41,12 @@ function getCurrentHHMM(): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-export const ObserverView: React.FC<ObserverViewProps> = ({ db, onRefreshAll }) => {
+export const ObserverView: React.FC<ObserverViewProps> = ({
+  db,
+  liveSyncEnabled = true,
+  onToggleLiveSync,
+  onRefreshAll,
+}) => {
   const [liveTime, setLiveTime] = useState<string>(getCurrentHHMM);
   const [simulatedTime, setSimulatedTime] = useState<string>('');
   const [expandedStation, setExpandedStation] = useState<ResultRole | null>(null);
@@ -180,13 +187,31 @@ export const ObserverView: React.FC<ObserverViewProps> = ({ db, onRefreshAll }) 
                 </button>
               )}
             </div>
+            {onToggleLiveSync && (
+              <button
+                type="button"
+                onClick={onToggleLiveSync}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-extrabold transition ${
+                  liveSyncEnabled
+                    ? 'bg-emerald-400 text-slate-950 hover:bg-emerald-300'
+                    : 'bg-amber-300 text-slate-950 hover:bg-amber-200'
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    liveSyncEnabled ? 'animate-pulse bg-emerald-900' : 'bg-amber-800'
+                  }`}
+                />
+                {liveSyncEnabled ? '即時監察中' : '已暫停（點此恢復）'}
+              </button>
+            )}
             {onRefreshAll && (
               <button
                 type="button"
                 onClick={onRefreshAll}
                 className="inline-flex items-center gap-1 rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold hover:bg-white/25"
               >
-                <RefreshCw className="h-3.5 w-3.5" /> 刷新進度
+                <RefreshCw className="h-3.5 w-3.5" /> 立即刷新
               </button>
             )}
           </div>

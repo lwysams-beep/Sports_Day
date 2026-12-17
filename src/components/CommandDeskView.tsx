@@ -15,6 +15,8 @@ import { getScoreCellColorClass } from '../utils/roleHelpers.ts';
 interface CommandDeskViewProps {
   db: SportsDatabase;
   operatorName: string;
+  liveSyncEnabled?: boolean;
+  onToggleLiveSync?: () => void;
   onToggleHandled: (announcementKey: string, handled: boolean) => void;
   onRefreshAll?: () => void;
 }
@@ -32,6 +34,8 @@ interface AnnouncementItem {
 
 export const CommandDeskView: React.FC<CommandDeskViewProps> = ({
   db,
+  liveSyncEnabled = true,
+  onToggleLiveSync,
   onToggleHandled,
   onRefreshAll,
 }) => {
@@ -173,15 +177,36 @@ export const CommandDeskView: React.FC<CommandDeskViewProps> = ({
             </div>
             <h2 className="mt-1.5 text-2xl font-extrabold">全場數據總覽 & 成績／決賽公佈消息</h2>
           </div>
-          {onRefreshAll && (
-            <button
-              type="button"
-              onClick={onRefreshAll}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/25"
-            >
-              <RefreshCw className="h-3.5 w-3.5" /> 刷新全場數據
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {onToggleLiveSync && (
+              <button
+                type="button"
+                onClick={onToggleLiveSync}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+                  liveSyncEnabled
+                    ? 'bg-emerald-400 text-slate-950 hover:bg-emerald-300'
+                    : 'bg-amber-300 text-slate-950 hover:bg-amber-200'
+                }`}
+                title="司儀唸名單時可暫停自動更新，避免畫面跳動"
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    liveSyncEnabled ? 'animate-pulse bg-emerald-900' : 'bg-amber-800'
+                  }`}
+                />
+                {liveSyncEnabled ? '即時更新中（點此暫停）' : '已暫停更新（點此恢復）'}
+              </button>
+            )}
+            {onRefreshAll && (
+              <button
+                type="button"
+                onClick={onRefreshAll}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/25"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> 立即刷新
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">

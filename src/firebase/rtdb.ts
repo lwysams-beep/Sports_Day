@@ -1,5 +1,8 @@
 import {
   get,
+  onChildAdded,
+  onChildChanged,
+  onChildRemoved,
   onValue,
   ref,
   set,
@@ -950,4 +953,108 @@ export async function setHandledAnnouncementFirebase(
   await update(ref(getFirebaseDb()), {
     [`${PRIVATE_PATH}/handledAnnouncements/${safeKey}`]: record ? stripUndefined(record) : null,
   });
+}
+
+/**
+ * 單項目增量實時監聽（供司令台與觀測員使用）：
+ * 使用 onChildAdded / onChildChanged / onChildRemoved 監聽 laneResults，
+ * 每次有老師修改某項目成績時，RTDB 只推送「那 1 個項目」（約 3-5 KB），不重傳全場其他項目！
+ * 內部以 150ms 微批次合併，避免初次載入或多人同時輸入造成過度重繪。
+ */
+export function subscribeLaneResultsIncremental(
+  events: SportEvent[],
+  config: SchoolConfig,
+  onBatchUpdate: (
+    updatedByEvent: Map<string, LaneResult[]>,
+    removedEventKeys: Set<string>
+  ) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const lanesRef = ref(getFirebaseDb(), `${PRIVATE_PATH}/laneResults`);
+  const eventMap = new Map(events.map((e) => [e.code, e]));
+  const keyToEventCode = new Map<string, string>();
+  for (const ev of events) {
+    keyToEventCode.set(toRtdbKey(ev.code), ev.code);
+  }
+
+  let pendingUpdates = new Map<string, LaneResult[]>();
+  let pendingRemovals = new Set<string>();
+  let flushTimer: number | null = null;
+
+  const scheduleFlush = () => {
+    if (flushTimer !== null) return;
+    flushTimer = window.setTimeout(() => {
+      flushTimer = null;
+      if (pendingUpdates.size === 0 && pendingRemovals.size === 0) return;
+      const updatesToSend = pendingUpdates;
+      const removalsToSend = pendingRemovals;
+      pendingUpdates = new Map();
+      pendingRemovals = new Set();
+      onBatchUpdate(updatesToSend, removalsToSend);
+    }, 150);
+  };
+
+  const handleEventSnap = (snapKey: string | null, rawVal: unknown) => {
+    if (!snapKey) return;
+    const rawRows = fromRtdbCollection<LaneResult>(
+      rawVal as Record<string, LaneResult> | LaneResult[]
+    );
+    const eventCode = rawRows[0]?.eventCode || keyToEventCode.get(snapKey);
+    if (!eventCode) return;
+    keyToEventCode.set(snapKey, eventCode);
+    const ev = eventMap.get(eventCode);
+    const recalculated = ev ? recalculateEventResults(ev, rawRows, config) : rawRows;
+    pendingRemovals.delete(eventCode);
+    pendingUpdates.set(eventCode, recalculated);
+    scheduleFlush();
+  };
+
+  const unsubAdd = onChildAdded(
+    lanesRef,
+    (snap) => handleEventSnap(snap.key, snap.val()),
+    (err) => onError?.(err)
+  );
+  const unsubChange = onChildChanged(
+    lanesRef,
+    (snap) => handleEventSnap(snap.key, snap.val()),
+    (err) => onError?.(err)
+  );
+  const unsubRemove = onChildRemoved(
+    lanesRef,
+    (snap) => {
+      if (!snap.key) return;
+      const eventCode = keyToEventCode.get(snap.key);
+      if (!eventCode) return;
+      pendingUpdates.delete(eventCode);
+      pendingRemovals.add(eventCode);
+      scheduleFlush();
+    },
+    (err) => onError?.(err)
+  );
+
+  return () => {
+    if (flushTimer !== null) window.clearTimeout(flushTimer);
+    unsubAdd();
+    unsubChange();
+    unsubRemove();
+  };
+}
+
+/**
+ * 即時監聽司令台「已處理消息」狀態（極輕量 ~1 KB），讓多台司令台裝置同步處理進度
+ */
+export function subscribeHandledAnnouncements(
+  onData: (handled: NonNullable<SportsDatabase['handledAnnouncements']>) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const annRef = ref(getFirebaseDb(), `${PRIVATE_PATH}/handledAnnouncements`);
+  return onValue(
+    annRef,
+    (snap) => {
+      onData(
+        (snap.exists() ? snap.val() : {}) as NonNullable<SportsDatabase['handledAnnouncements']>
+      );
+    },
+    (err) => onError?.(err)
+  );
 }

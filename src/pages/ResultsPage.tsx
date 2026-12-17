@@ -54,6 +54,8 @@ interface ResultsPageProps {
     immediate?: boolean
   ) => void;
   onToggleAnnouncementHandled: (key: string, handled: boolean) => void;
+  overviewLiveSync?: boolean;
+  onToggleOverviewLiveSync?: () => void;
   onRefreshAllLanes?: () => void;
   onActiveEventChange?: (eventCode: string | null) => void;
   onLoadAuditLogs?: () => void;
@@ -82,6 +84,8 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
   onSaveEventResults,
   onPatchEventRows,
   onToggleAnnouncementHandled,
+  overviewLiveSync = true,
+  onToggleOverviewLiveSync,
   onRefreshAllLanes,
   onActiveEventChange,
   onLoadAuditLogs,
@@ -510,6 +514,8 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
         <CommandDeskView
           db={db}
           operatorName={operatorName}
+          liveSyncEnabled={overviewLiveSync}
+          onToggleLiveSync={onToggleOverviewLiveSync}
           onToggleHandled={onToggleAnnouncementHandled}
           onRefreshAll={onRefreshAllLanes}
         />
@@ -517,7 +523,12 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
 
       {/* ================= 角色：觀測員 ================= */}
       {selectedRole === 'OBSERVER' && (
-        <ObserverView db={db} onRefreshAll={onRefreshAllLanes} />
+        <ObserverView
+          db={db}
+          liveSyncEnabled={overviewLiveSync}
+          onToggleLiveSync={onToggleOverviewLiveSync}
+          onRefreshAll={onRefreshAllLanes}
+        />
       )}
 
       {/* ================= 角色：徑項起點／徑項終點／跳遠／擲項 ================= */}
