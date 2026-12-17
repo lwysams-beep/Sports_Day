@@ -5,19 +5,53 @@
     "sportsday": {
       "meta": {
         ".read": true,
-        ".write": "auth != null"
+        ".write": "auth != null && (auth.token.email == 'ckysams@bcklas.edu.hk' || auth.token.email == 'lwysams@bcklas.edu.hk')",
+        "updatedAt": {
+          ".write": "auth != null"
+        }
       },
       "public": {
         ".read": true,
-        ".write": "auth != null"
+        ".write": "auth != null && (auth.token.email == 'ckysams@bcklas.edu.hk' || auth.token.email == 'lwysams@bcklas.edu.hk')",
+        "updatedAt": {
+          ".write": "auth != null"
+        },
+        "laneResults": {
+          "$eventCode": {
+            ".write": "auth != null"
+          }
+        }
       },
       "private": {
         ".read": "auth != null",
-        ".write": "auth != null"
+        ".write": "auth != null && (auth.token.email == 'ckysams@bcklas.edu.hk' || auth.token.email == 'lwysams@bcklas.edu.hk')",
+        "updatedAt": {
+          ".write": "auth != null"
+        },
+        "laneResults": {
+          "$eventCode": {
+            ".write": "auth != null"
+          }
+        },
+        "entries": {
+          "$entryKey": {
+            ".write": "auth != null"
+          }
+        },
+        "auditLogs": {
+          "$logId": {
+            ".write": "auth != null"
+          }
+        },
+        "handledAnnouncements": {
+          "$annKey": {
+            ".write": "auth != null"
+          }
+        }
       },
       "backups": {
         ".read": "auth != null",
-        ".write": "auth != null"
+        ".write": "auth != null && (auth.token.email == 'ckysams@bcklas.edu.hk' || auth.token.email == 'lwysams@bcklas.edu.hk')"
       }
     }
   }

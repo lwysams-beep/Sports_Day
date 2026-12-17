@@ -37,6 +37,7 @@ import {
   type ServerInfo,
 } from './api.ts';
 import { getDefaultTeacherEmail, isFirebaseEnabled } from './firebase/config.ts';
+import { isAdminEmail } from './utils/roleHelpers.ts';
 import {
   fetchFirebasePublicMeta,
   loadAllLaneResultsOnce,
@@ -99,6 +100,8 @@ function TeacherApp() {
   const firebaseMode = isFirebaseEnabled();
   const defaultTeacherEmail = getDefaultTeacherEmail();
   const [auth, setAuth] = useState<AuthStatus | null>(null);
+  const [currentUserEmail, setCurrentUserEmail] = useState<string | null>(null);
+  const isAdmin = firebaseMode ? isAdminEmail(currentUserEmail) : true;
   const [firebaseOnline, setFirebaseOnline] = useState<boolean>(true);
   const [loginEmail, setLoginEmail] = useState<string>(defaultTeacherEmail);
   const [operatorName, setOperatorName] = useState<string>(() => {
@@ -216,6 +219,7 @@ function TeacherApp() {
       });
       const unsubAuth = subscribeFirebaseAuth((user) => {
         if (!active) return;
+        setCurrentUserEmail(user?.email || null);
         setAuth((prev) => ({
           authRequired: true,
           authenticated: Boolean(user),
@@ -1117,6 +1121,8 @@ function TeacherApp() {
             <SetupPage
               db={db}
               serverInfo={serverInfo}
+              isAdmin={isAdmin}
+              currentUserEmail={currentUserEmail}
               onUpdateDb={updateDb}
               onRefreshServerInfo={refreshServerInfo}
               onNotify={notify}

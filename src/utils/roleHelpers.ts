@@ -1,5 +1,16 @@
 import type { EventType, LaneResult, ResultRole, SportEvent } from '../types.ts';
 
+export const ADMIN_EMAILS = [
+  'ckysams@bcklas.edu.hk',
+  'lwysams@bcklas.edu.hk',
+] as const;
+
+export function isAdminEmail(email: string | null | undefined): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  return (ADMIN_EMAILS as readonly string[]).includes(normalized);
+}
+
 export interface RoleMeta {
   id: ResultRole;
   label: string;
@@ -155,21 +166,19 @@ export function getScoreCellColorClass(row: Pick<LaneResult, 'status' | 'record'
 }
 
 /**
- * 田賽單一試跳／試擲格子的底色（全部黑字）
+ * 田賽單一試跳／試擲格子的底色（全部黑字）：
+ * - 只針對該單一試跳格判斷：若該格為犯規 (X / DQ)，只將該格顯示為紅色，不影響其他兩格！
  */
 export function getAttemptCellColorClass(
   attemptVal: string | undefined,
-  row: Pick<LaneResult, 'status' | 'isNewRecord'>
+  row: Pick<LaneResult, 'status' | 'isNewRecord' | 'record'>
 ): string {
-  if (row.status === 'DQ') {
-    return 'bg-red-300 border-red-500 text-black font-bold';
-  }
   const v = (attemptVal || '').trim();
   if (!v) return 'bg-white border-slate-300 text-black';
   if (v.toUpperCase() === 'X' || v.toUpperCase() === 'DQ') {
     return 'bg-red-300 border-red-500 text-black font-bold';
   }
-  if (row.isNewRecord) {
+  if (row.isNewRecord && row.record && v === row.record) {
     return 'bg-amber-300 border-amber-500 text-black font-bold';
   }
   return 'bg-emerald-200 border-emerald-500 text-black font-bold';

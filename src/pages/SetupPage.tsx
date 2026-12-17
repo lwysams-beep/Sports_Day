@@ -25,6 +25,8 @@ import { generateHeatsForEvent } from '../engine/sportsEngine.ts';
 interface SetupPageProps {
   db: SportsDatabase;
   serverInfo: ServerInfo | null;
+  isAdmin?: boolean;
+  currentUserEmail?: string | null;
   onUpdateDb: (updater: (prev: SportsDatabase) => SportsDatabase) => void;
   onRefreshServerInfo: () => void;
   onNotify: (msg: string) => void;
@@ -33,6 +35,8 @@ interface SetupPageProps {
 export const SetupPage: React.FC<SetupPageProps> = ({
   db,
   serverInfo,
+  isAdmin = false,
+  currentUserEmail,
   onUpdateDb,
   onRefreshServerInfo,
   onNotify,
@@ -716,6 +720,60 @@ export const SetupPage: React.FC<SetupPageProps> = ({
           >
             <RotateCcw className="h-4 w-4" /> 重置為示範資料
           </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                if (
+                  !window.confirm(
+                    '⚠️ 管理員測試重置：\n\n確定要「重設所有成績記錄及點名」嗎？\n\n• 會保留：全部學生名單、比賽項目、報名、賽程與分組線道\n• 會清空：所有成績、田賽試跳、檢錄報到、缺席/犯規、名次分數、組別完成狀態、完成賽事鎖定及司令台已處理消息'
+                  )
+                ) {
+                  return;
+                }
+                onUpdateDb((prev) => {
+                  const eventMap = new Map(prev.events.map((e) => [e.code, e]));
+                  return {
+                    ...prev,
+                    laneResults: prev.laneResults.map((r) => {
+                      const ev = eventMap.get(r.eventCode);
+                      const isField = ev?.type === 'F' || Boolean(r.attempts);
+                      return {
+                        ...r,
+                        attempts: isField ? ['', '', ''] : undefined,
+                        record: '',
+                        status: '',
+                        checkedIn: false,
+                        heatPos: undefined,
+                        finalPos: undefined,
+                        isNewRecord: false,
+                        isEqualRecord: false,
+                        isStandard: false,
+                        posScore: 0,
+                        recScore: 0,
+                        stdScore: 0,
+                        partScore: 0,
+                        absScore: 0,
+                        totalScore: 0,
+                        remarks: '',
+                        locked: false,
+                        heatDone: false,
+                        updatedBy: undefined,
+                        updatedAt: undefined,
+                      };
+                    }),
+                    brokenRecords: [],
+                    handledAnnouncements: {},
+                    auditLogs: [],
+                  };
+                });
+                onNotify('已重設所有成績記錄、點名與完成狀態（學生、報名與編道均保留）！');
+              }}
+              className="inline-flex items-center gap-2 rounded-xl border-2 border-rose-500 bg-rose-600 px-4 py-2 text-sm font-bold text-white shadow-xs hover:bg-rose-700"
+            >
+              <RotateCcw className="h-4 w-4" /> 重設所有成績記錄及點名（僅限管理員）
+            </button>
+          )}
           <button
             onClick={() => {
               if (!window.confirm('確定要清空學生、報名與成績資料，開始新一屆運動會嗎？（會保留預設項目清單）'))
@@ -730,6 +788,20 @@ export const SetupPage: React.FC<SetupPageProps> = ({
             <Trash2 className="h-4 w-4" /> 清空資料（開新學年）
           </button>
         </div>
+        {currentUserEmail && (
+          <div className="mt-3 text-xs text-slate-500">
+            目前登入帳號：<span className="font-mono font-semibold text-slate-700">{currentUserEmail}</span>
+            {isAdmin ? (
+              <span className="ml-2 rounded-full bg-teal-100 px-2 py-0.5 font-bold text-teal-800">
+                管理員權限
+              </span>
+            ) : (
+              <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">
+                一般老師權限（重設成績按鈕僅限管理員顯示）
+              </span>
+            )}
+          </div>
+        )}
 
         {serverInfo && serverInfo.backups.length > 0 && (
           <div className="mt-5">

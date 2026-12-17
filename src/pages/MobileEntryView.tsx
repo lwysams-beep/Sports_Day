@@ -309,7 +309,7 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
             checkedIn: true,
             attempts: prevAttempts,
             record: best,
-            status: allX ? 'DQ' : best ? 'OK' : 'DQ',
+            status: allX ? 'DQ' : best ? 'OK' : '',
           };
         })
       );
