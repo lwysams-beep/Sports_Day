@@ -1,30 +1,49 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
-  Award,
+  Check,
+  CheckCheck,
   CheckCircle2,
   Download,
+  Eye,
+  EyeOff,
   Flame,
   History,
   Lock,
+  RefreshCw,
   Sparkles,
   Unlock,
+  UserCheck,
   UserPen,
+  UserX,
   X,
-  Zap,
 } from 'lucide-react';
-import type { LaneResult, ResultStatus, SportsDatabase } from '../types.ts';
+import type { LaneResult, ResultRole, SportsDatabase } from '../types.ts';
 import { downloadTextFile } from '../api.ts';
 import {
   advanceHeatsToFinal,
   getBestFieldAttempt,
   recalculateEventResults,
-  smartFormatPerformance,
 } from '../engine/sportsEngine.ts';
+import {
+  eventMatchesRole,
+  getAttemptCellColorClass,
+  getHeatFinishStatus,
+  getRoleMeta,
+  getScoreCellColorClass,
+  isHeatRollCallDone,
+} from '../utils/roleHelpers.ts';
+import { RoleSelectorView } from '../components/RoleSelectorView.tsx';
+import { ScoreKeypadModal } from '../components/ScoreKeypadModal.tsx';
+import { CommandDeskView } from '../components/CommandDeskView.tsx';
+import { ObserverView } from '../components/ObserverView.tsx';
 
 interface ResultsPageProps {
   db: SportsDatabase;
   operatorName: string;
+  selectedRole: ResultRole | null;
+  onSelectRole: (role: ResultRole | null) => void;
   onChangeOperatorName: (name: string) => void;
   onUpdateDb: (updater: (prev: SportsDatabase) => SportsDatabase) => void;
   onSaveEventResults: (eventCode: string, nextEventRows: LaneResult[]) => void;
@@ -34,19 +53,11 @@ interface ResultsPageProps {
     allLocalEventRows: LaneResult[],
     immediate?: boolean
   ) => void;
+  onToggleAnnouncementHandled: (key: string, handled: boolean) => void;
+  onRefreshAllLanes?: () => void;
   onActiveEventChange?: (eventCode: string | null) => void;
   onLoadAuditLogs?: () => void;
   onNotify: (msg: string) => void;
-}
-
-function formatShortTime(iso?: string): string {
-  if (!iso) return '';
-  try {
-    const d = new Date(iso);
-    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  } catch {
-    return '';
-  }
 }
 
 function formatFullTime(iso?: string): string {
@@ -64,10 +75,14 @@ function formatFullTime(iso?: string): string {
 export const ResultsPage: React.FC<ResultsPageProps> = ({
   db,
   operatorName,
+  selectedRole,
+  onSelectRole,
   onChangeOperatorName,
   onUpdateDb,
   onSaveEventResults,
   onPatchEventRows,
+  onToggleAnnouncementHandled,
+  onRefreshAllLanes,
   onActiveEventChange,
   onLoadAuditLogs,
   onNotify,
@@ -76,28 +91,95 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
     () => [...db.programme].sort((a, b) => a.eventNum - b.eventNum),
     [db.programme]
   );
-  const [selectedCode, setSelectedCode] = useState<string>(
-    sortedProgramme[0]?.eventCode || db.events[0]?.code || ''
+  const progOrderMap = useMemo(
+    () => new Map(sortedProgramme.map((p) => [p.eventCode, p])),
+    [sortedProgramme]
   );
-  const [rapidMode, setRapidMode] = useState(true);
+
+  const roleEvents = useMemo(() => {
+    if (!selectedRole) return [];
+    return [...db.events]
+      .filter((ev) => eventMatchesRole(ev, selectedRole))
+      .sort((a, b) => {
+        const pa = progOrderMap.get(a.code)?.eventNum ?? 9999;
+        const pb = progOrderMap.get(b.code)?.eventNum ?? 9999;
+        return pa - pb || a.code.localeCompare(b.code);
+      });
+  }, [db.events, progOrderMap, selectedRole]);
+
+  const [selectedCode, setSelectedCode] = useState<string>('');
+  const [showCompletedHeats, setShowCompletedHeats] = useState(false);
   const [showAuditModal, setShowAuditModal] = useState(false);
+  const [auditSearch, setAuditSearch] = useState('');
+  const [auditTeacherFilter, setAuditTeacherFilter] = useState('ALL');
+  const [auditEventOnly, setAuditEventOnly] = useState(false);
+
+  // 自訂數字鍵盤目標狀態
+  const [keypadTarget, setKeypadTarget] = useState<{
+    row: LaneResult;
+    attemptIdx?: number; // 田賽時為 0/1/2，徑賽為 undefined
+  } | null>(null);
+
+  // 點名提示彈窗（田賽開始錄入前若尚未點名）
+  const [rollCallPromptHeat, setRollCallPromptHeat] = useState<number | null>(null);
+
+  // 切換角色時自動選中該角色第一個項目；司令台／觀測員時刷新全場數據
+  useEffect(() => {
+    if (!selectedRole) {
+      onActiveEventChange?.(null);
+      return;
+    }
+    if (selectedRole === 'COMMAND' || selectedRole === 'OBSERVER') {
+      onActiveEventChange?.(null);
+      onRefreshAllLanes?.();
+      return;
+    }
+    if (!roleEvents.some((e) => e.code === selectedCode)) {
+      setSelectedCode(roleEvents[0]?.code || '');
+    }
+  }, [selectedRole, roleEvents, selectedCode, onActiveEventChange, onRefreshAllLanes]);
 
   useEffect(() => {
-    onActiveEventChange?.(selectedCode || null);
+    if (selectedRole && selectedRole !== 'COMMAND' && selectedRole !== 'OBSERVER' && selectedCode) {
+      onActiveEventChange?.(selectedCode);
+    } else {
+      onActiveEventChange?.(null);
+    }
     return () => {
       onActiveEventChange?.(null);
     };
-  }, [selectedCode, onActiveEventChange]);
+  }, [selectedCode, selectedRole, onActiveEventChange]);
 
   useEffect(() => {
     if (showAuditModal) {
       onLoadAuditLogs?.();
     }
   }, [showAuditModal, onLoadAuditLogs]);
-  const [auditSearch, setAuditSearch] = useState('');
-  const [auditTeacherFilter, setAuditTeacherFilter] = useState('ALL');
-  const [auditEventOnly, setAuditEventOnly] = useState(false);
-  const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const selectedEvent = useMemo(
+    () => db.events.find((e) => e.code === selectedCode) || null,
+    [db.events, selectedCode]
+  );
+
+  const eventRows = useMemo(
+    () =>
+      db.laneResults
+        .filter((r) => r.eventCode === selectedCode)
+        .sort((a, b) => a.heatNum - b.heatNum || a.laneNo - b.laneNo),
+    [db.laneResults, selectedCode]
+  );
+
+  const heats = useMemo(() => {
+    const map = new Map<number, LaneResult[]>();
+    for (const r of eventRows) {
+      if (!map.has(r.heatNum)) map.set(r.heatNum, []);
+      map.get(r.heatNum)!.push(r);
+    }
+    return [...map.entries()].sort((a, b) => a[0] - b[0]);
+  }, [eventRows]);
+
+  const isEventCompleted = eventRows.some((r) => r.locked);
+  const completedHeatsCount = heats.filter(([, rows]) => rows.every((r) => Boolean(r.heatDone))).length;
 
   const allAuditLogs = db.auditLogs || [];
   const auditTeachers = useMemo(
@@ -109,753 +191,993 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
     return allAuditLogs.filter((l) => {
       if (auditEventOnly && l.eventCode !== selectedCode) return false;
       if (auditTeacherFilter !== 'ALL' && l.teacher !== auditTeacherFilter) return false;
-      if (!q) return true;
-      return (
-        l.teacher.toLowerCase().includes(q) ||
-        l.eventName.toLowerCase().includes(q) ||
-        l.targetLabel.toLowerCase().includes(q) ||
-        l.detail.toLowerCase().includes(q)
-      );
-    });
-  }, [allAuditLogs, auditEventOnly, selectedCode, auditTeacherFilter, auditSearch]);
-
-  const handleExportAuditCsv = () => {
-    const header = '時間,操作老師,操作類型,項目名稱,對象,變更內容';
-    const lines = filteredLogs.map(
-      (l) =>
-        `"${formatFullTime(l.timestamp)}","${l.teacher}","${l.action}","${l.eventName}","${l.targetLabel}","${l.detail}"`
-    );
-    downloadTextFile(`成績修改審計日誌_${db.config.schoolYear}.csv`, [header, ...lines].join('\n'));
-  };
-
-  const eventMap = useMemo(() => new Map(db.events.map((e) => [e.code, e])), [db.events]);
-  const activeEvent = eventMap.get(selectedCode);
-
-  const eventRows = useMemo(
-    () =>
-      db.laneResults
-        .filter((r) => r.eventCode === selectedCode)
-        .sort((a, b) => a.heatNum - b.heatNum || a.laneNo - b.laneNo),
-    [db.laneResults, selectedCode]
-  );
-
-  const isEventLocked = eventRows.length > 0 && eventRows.every((r) => r.locked);
-
-  const updateAndRecalculate = (
-    rowId: string,
-    updater: (r: LaneResult) => LaneResult,
-    immediate = false
-  ) => {
-    if (!activeEvent || isEventLocked) return;
-    const targetRows = eventRows.map((r) => (r.id === rowId ? updater(r) : r));
-    const scored = recalculateEventResults(activeEvent, targetRows, db.config);
-    const changedRow = scored.find((r) => r.id === rowId);
-    if (!changedRow) return;
-    onPatchEventRows(activeEvent.code, [changedRow], scored, immediate);
-  };
-
-  const handleToggleLock = () => {
-    if (!activeEvent || eventRows.length === 0) return;
-    const nextLocked = !isEventLocked;
-    const nextRows = eventRows.map((r) => ({ ...r, locked: nextLocked }));
-    onPatchEventRows(activeEvent.code, nextRows, nextRows, true);
-    onNotify(nextLocked ? `已鎖定「${activeEvent.name}」成績，防止誤改` : `已解鎖「${activeEvent.name}」，可重新修改`);
-  };
-
-  const handleRecordChange = (rowId: string, value: string, immediate = false) => {
-    updateAndRecalculate(
-      rowId,
-      (r) => ({
-        ...r,
-        record: value,
-        status: value.trim() ? 'OK' : '',
-      }),
-      immediate
-    );
-  };
-
-  const handleRecordBlurOrEnter = (
-    rowId: string,
-    currentVal: string,
-    rowIndex: number,
-    jumpNext: boolean
-  ) => {
-    if (!activeEvent) return;
-    const formatted =
-      rapidMode && currentVal.trim()
-        ? smartFormatPerformance(currentVal, activeEvent.type)
-        : currentVal;
-    // 無論是否有格式化，離開輸入框或按 Enter 都立即送出儲存！
-    handleRecordChange(rowId, formatted, true);
-    if (jumpNext) {
-      const nextRow = eventRows[rowIndex + 1];
-      if (nextRow) {
-        inputRefs.current[`rec_${nextRow.id}`]?.focus();
-        inputRefs.current[`rec_${nextRow.id}`]?.select();
+      if (q) {
+        const hay = `${l.teacher} ${l.eventName} ${l.targetLabel} ${l.detail}`.toLowerCase();
+        if (!hay.includes(q)) return false;
       }
-    }
+      return true;
+    });
+  }, [allAuditLogs, auditEventOnly, auditSearch, auditTeacherFilter, selectedCode]);
+
+  const applyRowPatches = (
+    changedIds: string[],
+    updater: (rows: LaneResult[]) => LaneResult[],
+    immediate = true
+  ) => {
+    if (!selectedEvent) return;
+    const rawUpdated = updater(eventRows);
+    const recalculated = recalculateEventResults(selectedEvent, rawUpdated, db.config);
+    const idSet = new Set(changedIds);
+    const changed = recalculated.filter((r) => idSet.has(r.id));
+    onPatchEventRows(selectedEvent.code, changed, recalculated, immediate);
   };
 
-  const handleAttemptChange = (
-    rowId: string,
-    attemptIdx: number,
-    value: string,
-    immediate = false
-  ) => {
-    updateAndRecalculate(
-      rowId,
-      (r) => {
-        const nextAttempts = [...(r.attempts || ['', '', ''])];
-        nextAttempts[attemptIdx] = value;
-        const best = getBestFieldAttempt(nextAttempts);
+  // 檢錄點名：標記報到／缺席／改回出席
+  const handleMarkPresence = (row: LaneResult, mode: 'PRESENT' | 'ABS') => {
+    if (isEventCompleted) return;
+    applyRowPatches([row.id], (rows) =>
+      rows.map((r) => {
+        if (r.id !== row.id) return r;
+        if (mode === 'ABS') {
+          return { ...r, checkedIn: false, status: 'ABS', record: '' };
+        }
         return {
           ...r,
-          attempts: nextAttempts,
-          record: best || (nextAttempts.every((a) => !a.trim()) ? '' : r.record),
-          status: best ? 'OK' : r.status,
+          checkedIn: true,
+          status: r.status === 'ABS' || r.status === 'DNS' ? '' : r.status,
         };
-      },
-      immediate
+      })
     );
   };
 
-  const handleAttemptBlurOrEnter = (
-    rowId: string,
-    attemptIdx: number,
-    currentVal: string,
-    rowIndex: number,
-    jumpNext: boolean
-  ) => {
-    const formatted =
-      rapidMode && currentVal.trim() ? smartFormatPerformance(currentVal, 'F') : currentVal;
-    handleAttemptChange(rowId, attemptIdx, formatted, true);
-    if (jumpNext) {
-      if (attemptIdx < 2) {
-        inputRefs.current[`att_${rowId}_${attemptIdx + 1}`]?.focus();
-      } else {
-        const nextRow = eventRows[rowIndex + 1];
-        if (nextRow) {
-          inputRefs.current[`att_${nextRow.id}_0`]?.focus();
-        }
-      }
-    }
-  };
-
-  const handleQuickFieldMark = (rowId: string, mark: 'X' | '-') => {
-    const row = eventRows.find((r) => r.id === rowId);
-    if (!row || isEventLocked) return;
-    const attempts = [...(row.attempts || ['', '', ''])];
-    const emptyIdx = attempts.findIndex((a) => !a.trim());
-    const targetIdx = emptyIdx === -1 ? 2 : emptyIdx;
-    handleAttemptChange(rowId, targetIdx, mark, true);
-  };
-
-  const handleStatusToggle = (rowId: string, status: ResultStatus) => {
-    updateAndRecalculate(
-      rowId,
-      (r) => ({
-        ...r,
-        status: r.status === status ? '' : status,
-        record: status === 'ABS' || status === 'DQ' || status === 'DNF' ? '' : r.record,
-      }),
-      true
+  const handleMarkHeatAllPresent = (heatNum: number, heatRows: LaneResult[]) => {
+    if (isEventCompleted) return;
+    const ids = heatRows.map((r) => r.id);
+    applyRowPatches(ids, (rows) =>
+      rows.map((r) =>
+        r.heatNum === heatNum
+          ? {
+              ...r,
+              checkedIn: true,
+              status: r.status === 'ABS' || r.status === 'DNS' ? '' : r.status,
+            }
+          : r
+      )
     );
+    onNotify(`第 ${heatNum} 組已全組標記報到 ✓`);
   };
 
-  const handleAdvanceFinal = () => {
-    if (!activeEvent || !activeEvent.linkedFinalCode) return;
-    const finalEv = eventMap.get(activeEvent.linkedFinalCode);
-    if (!finalEv) return;
-    const finalLanes = advanceHeatsToFinal(activeEvent, finalEv, eventRows, db.config);
-    if (finalLanes.length === 0) {
-      onNotify('請先錄入初賽有效成績後再晉級決賽');
+  // 點擊成績方格：檢查點名／缺席警告，然後開啟專屬數字鍵盤
+  const handleOpenScoreKeypad = (row: LaneResult, heatRows: LaneResult[], attemptIdx?: number) => {
+    if (isEventCompleted || !selectedRole) return;
+    const roleMeta = getRoleMeta(selectedRole);
+
+    // 1. 田賽角色（跳遠／擲項）：若本組尚未點名，彈出「請先點名」提示
+    if (roleMeta.needsRollCallBeforeEntry && !isHeatRollCallDone(heatRows)) {
+      setRollCallPromptHeat(row.heatNum);
       return;
     }
-    onSaveEventResults(finalEv.code, finalLanes);
-    setSelectedCode(finalEv.code);
-    onNotify(`已成功將前 ${finalLanes.length} 名晉級至「${finalEv.name}」！`);
+
+    // 2. 缺席學生：
+    const isAbsent = row.status === 'ABS' || row.status === 'DNS';
+    if (isAbsent) {
+      if (selectedRole === 'TRACK_FINISH') {
+        const ok = window.confirm(
+          `⚠️ 警告：${row.className}${row.classNo ? `(${row.classNo})` : ''} ${row.cname} 由起點標記為「缺席」。\n\n確定要手動改為出席並錄入成績嗎？`
+        );
+        if (!ok) return;
+        handleMarkPresence(row, 'PRESENT');
+      } else {
+        const ok = window.confirm(
+          `${row.className}${row.classNo ? `(${row.classNo})` : ''} ${row.cname} 目前為「缺席」，是否改回「出席」並錄入成績？`
+        );
+        if (!ok) return;
+        handleMarkPresence(row, 'PRESENT');
+      }
+    }
+
+    setKeypadTarget({ row, attemptIdx });
   };
 
-  const handleAdoptNewRecord = (row: LaneResult) => {
-    if (!activeEvent) return;
+  const handleKeypadConfirm = (formattedVal: string) => {
+    if (!keypadTarget || !selectedEvent) return;
+    const { row, attemptIdx } = keypadTarget;
+
+    if (selectedEvent.type === 'F' && attemptIdx !== undefined) {
+      applyRowPatches([row.id], (rows) =>
+        rows.map((r) => {
+          if (r.id !== row.id) return r;
+          const prevAttempts = r.attempts ? [...r.attempts] : ['', '', ''];
+          while (prevAttempts.length < 3) prevAttempts.push('');
+          prevAttempts[attemptIdx] = formattedVal;
+          const best = getBestFieldAttempt(prevAttempts);
+          return {
+            ...r,
+            checkedIn: true,
+            attempts: prevAttempts,
+            record: best,
+            status: best ? 'OK' : r.status === 'DQ' ? '' : r.status,
+          };
+        })
+      );
+    } else {
+      applyRowPatches([row.id], (rows) =>
+        rows.map((r) =>
+          r.id === row.id
+            ? {
+                ...r,
+                checkedIn: true,
+                record: formattedVal,
+                status: formattedVal ? 'OK' : '',
+              }
+            : r
+        )
+      );
+    }
+  };
+
+  const handleKeypadMarkDq = () => {
+    if (!keypadTarget || !selectedEvent) return;
+    const { row, attemptIdx } = keypadTarget;
+
+    if (selectedEvent.type === 'F' && attemptIdx !== undefined) {
+      applyRowPatches([row.id], (rows) =>
+        rows.map((r) => {
+          if (r.id !== row.id) return r;
+          const prevAttempts = r.attempts ? [...r.attempts] : ['', '', ''];
+          while (prevAttempts.length < 3) prevAttempts.push('');
+          prevAttempts[attemptIdx] = 'X';
+          const best = getBestFieldAttempt(prevAttempts);
+          const allX = prevAttempts.every((a) => a.trim().toUpperCase() === 'X');
+          return {
+            ...r,
+            checkedIn: true,
+            attempts: prevAttempts,
+            record: best,
+            status: allX ? 'DQ' : best ? 'OK' : 'DQ',
+          };
+        })
+      );
+    } else {
+      applyRowPatches([row.id], (rows) =>
+        rows.map((r) =>
+          r.id === row.id ? { ...r, checkedIn: true, record: '', status: 'DQ' } : r
+        )
+      );
+    }
+  };
+
+  // 每組「完成記錄」→ 標記 heatDone=true 並自動隱藏該組
+  const handleToggleHeatDone = (heatNum: number, heatRows: LaneResult[], done: boolean) => {
+    const ids = heatRows.map((r) => r.id);
+    applyRowPatches(ids, (rows) =>
+      rows.map((r) => (r.heatNum === heatNum ? { ...r, heatDone: done } : r))
+    );
+    onNotify(done ? `第 ${heatNum} 組已完成記錄並自動隱藏` : `已重新展開第 ${heatNum} 組`);
+  };
+
+  // 完成賽事（原核對鎖定）
+  const handleToggleCompleteEvent = () => {
+    if (!selectedEvent || eventRows.length === 0) return;
+    const nextLocked = !isEventCompleted;
+    const ids = eventRows.map((r) => r.id);
+    applyRowPatches(ids, (rows) =>
+      rows.map((r) => ({ ...r, locked: nextLocked, heatDone: nextLocked ? true : r.heatDone }))
+    );
+    onNotify(
+      nextLocked
+        ? `「${selectedEvent.name}」已標記為完成賽事！司令台將同步收到公佈消息。`
+        : `已重新開放「${selectedEvent.name}」編輯`
+    );
+  };
+
+  // 初賽一鍵晉級決賽
+  const handlePromoteToFinal = () => {
+    if (!selectedEvent || !selectedEvent.linkedFinalCode) return;
+    const finalEv = db.events.find((e) => e.code === selectedEvent.linkedFinalCode);
+    if (!finalEv) {
+      onNotify(`找不到對應決賽項目：${selectedEvent.linkedFinalCode}`);
+      return;
+    }
+    const qualifiers = advanceHeatsToFinal(selectedEvent, finalEv, eventRows, db.config);
+    if (qualifiers.length === 0) {
+      onNotify('請先錄入初賽有效成績再晉級決賽');
+      return;
+    }
     if (
       !window.confirm(
-        `確認將 ${row.cname} (${row.className}) 的新成績「${row.record}」更新為「${activeEvent.name}」的正式大會紀錄？`
+        `確定將「${selectedEvent.name}」前 ${qualifiers.length} 名晉級至「${finalEv.name}」並自動分配決賽線道嗎？`
       )
     ) {
       return;
     }
-    const shortYear = db.config.schoolYear.replace(/20/g, '');
+    onSaveEventResults(finalEv.code, qualifiers);
+    onNotify(`已成功產生「${finalEv.name}」${qualifiers.length} 名決賽名單！`);
+  };
+
+  // 匯出 CSV
+  const handleExportCsv = () => {
+    if (!selectedEvent) return;
+    const headers = ['組別', '線道', '班別', '學號', '姓名', '社別', '成績', '狀態', '總名次', '得分', '備註'];
+    const lines = [
+      headers.join(','),
+      ...eventRows.map((r) =>
+        [
+          r.heatNum,
+          r.laneNo,
+          r.className,
+          r.classNo || '',
+          `"${r.cname}"`,
+          r.house,
+          `"${r.record || ''}"`,
+          r.status,
+          r.finalPos || '',
+          r.totalScore || 0,
+          `"${r.remarks || ''}"`,
+        ].join(',')
+      ),
+    ];
+    downloadTextFile(`${selectedEvent.code}_成績.csv`, lines.join('\n'));
+  };
+
+  // 更新大會紀錄
+  const handleUpdateSchoolRecord = () => {
+    if (!selectedEvent) return;
+    const bestNew = eventRows
+      .filter((r) => r.status === 'OK' && r.isNewRecord)
+      .sort((a, b) => (a.finalPos || 99) - (b.finalPos || 99))[0];
+    if (!bestNew) return;
+    if (
+      !window.confirm(
+        `確定將「${selectedEvent.name}」大會紀錄更新為 ${bestNew.record}（${bestNew.cname} / ${bestNew.className}）嗎？`
+      )
+    ) {
+      return;
+    }
     onUpdateDb((prev) => ({
       ...prev,
       events: prev.events.map((e) =>
-        e.code === activeEvent.code || e.code === activeEvent.linkedFinalCode
+        e.code === selectedEvent.code
           ? {
               ...e,
-              record: row.record,
-              recordHolder: row.cname,
-              recordHouseOrClass: row.className || row.house,
-              recordYear: shortYear,
+              record: bestNew.record,
+              recordHolder: bestNew.cname,
+              recordHouseOrClass: bestNew.className,
+              recordYear: prev.config.schoolYear,
             }
           : e
       ),
-      brokenRecords: [
-        ...prev.brokenRecords,
-        {
-          id: `rec_${Date.now()}`,
-          eventCode: activeEvent.code,
-          eventName: activeEvent.name,
-          grade: activeEvent.grade,
-          sex: activeEvent.sex,
-          oldRecord: activeEvent.record,
-          oldHolder: activeEvent.recordHolder,
-          newRecord: row.record,
-          newHolder: row.cname,
-          className: row.className,
-          house: row.house,
-          year: db.config.schoolYear,
-          brokenAt: new Date().toISOString(),
-        },
-      ],
     }));
-    onNotify(`已更新大會紀錄並寫入破紀錄榮譽榜！`);
+    onNotify(`已更新「${selectedEvent.name}」大會紀錄為 ${bestNew.record}！`);
   };
 
-  const groupedHeats = useMemo(() => {
-    const map = new Map<number, LaneResult[]>();
-    for (const r of eventRows) {
-      if (!map.has(r.heatNum)) map.set(r.heatNum, []);
-      map.get(r.heatNum)!.push(r);
-    }
-    return [...map.entries()].sort((a, b) => a[0] - b[0]);
-  }, [eventRows]);
+  // ================= 畫面 0：尚未選擇角色 → 顯示 8 大崗位選單 =================
+  if (!selectedRole) {
+    return (
+      <RoleSelectorView
+        operatorName={operatorName}
+        onSelectRole={(role) => onSelectRole(role)}
+      />
+    );
+  }
 
-  const rowIndexMap = useMemo(() => {
-    const map = new Map<string, number>();
-    eventRows.forEach((r, idx) => map.set(r.id, idx));
-    return map;
-  }, [eventRows]);
+  const currentRoleMeta = getRoleMeta(selectedRole);
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">比賽成績錄入與即時計分</h1>
-          <p className="text-sm text-slate-500">
-            自動記錄每筆成績的輸入老師與修改前／後歷史，方便隨時核對追查誤填
-          </p>
+    <div className="space-y-4">
+      {/* 頂部角色切換與操作者列 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-teal-200 bg-white px-4 py-3 shadow-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-xl bg-teal-600 px-3 py-1 text-xs font-extrabold text-white">
+            目前崗位：{currentRoleMeta.label}
+          </span>
+          <button
+            type="button"
+            onClick={() => onSelectRole(null)}
+            className="inline-flex items-center gap-1 rounded-xl border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-bold text-teal-800 hover:bg-teal-100"
+          >
+            <RefreshCw className="h-3.5 w-3.5" /> 切換崗位角色
+          </button>
         </div>
+
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => {
-              const next = window.prompt('請輸入您的老師姓名或崗位（例：陳老師-終點）：', operatorName);
+              const next = window.prompt('請輸入操作老師姓名或崗位：', operatorName);
               if (next !== null && next.trim()) {
                 onChangeOperatorName(next);
-                onNotify(`目前錄入老師已設為：${next.trim()}`);
+                onNotify(`已切換操作者為：${next.trim()}`);
               }
             }}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
-              operatorName
-                ? 'border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100'
-                : 'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100'
-            }`}
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
           >
-            <UserPen className="h-4 w-4" />
-            {operatorName ? `錄入老師：${operatorName}` : '⚠️ 請先填寫錄入老師姓名'}
+            <UserPen className="h-3.5 w-3.5 text-teal-600" />
+            {operatorName || '未填老師姓名'}
           </button>
           <button
             type="button"
             onClick={() => setShowAuditModal(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
-            <History className="h-4 w-4 text-blue-600" />
-            修改紀錄 ({allAuditLogs.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setRapidMode(!rapidMode)}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
-              rapidMode
-                ? 'border-amber-300 bg-amber-50 text-amber-800'
-                : 'border-slate-300 bg-white text-slate-600'
-            }`}
-          >
-            <Zap className="h-4 w-4" />
-            極速數字：{rapidMode ? '開' : '關'}
+            <History className="h-3.5 w-3.5 text-teal-600" /> 審計日誌
           </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* 左側項目選單 */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm lg:col-span-4">
-          <div className="mb-2 px-2 text-xs font-bold text-slate-500">依賽程順序選擇項目</div>
-          <div className="max-h-[620px] space-y-1 overflow-auto">
-            {(sortedProgramme.length > 0
-              ? sortedProgramme.map((p) => ({ num: p.eventNum, time: p.time, code: p.eventCode }))
-              : db.events.map((e, i) => ({ num: i + 1, time: '', code: e.code }))
-            ).map((item) => {
-              const ev = eventMap.get(item.code);
-              if (!ev) return null;
-              const rows = db.laneResults.filter((r) => r.eventCode === ev.code);
-              const doneCount = rows.filter((r) => r.status !== '').length;
-              const isSelected = selectedCode === ev.code;
-              const allDone = rows.length > 0 && doneCount === rows.length;
-              const locked = rows.length > 0 && rows.every((r) => r.locked);
-              return (
-                <button
-                  key={item.code + item.num}
-                  onClick={() => setSelectedCode(ev.code)}
-                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs transition ${
-                    isSelected
-                      ? 'bg-blue-600 text-white shadow-sm'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <div className="min-w-0 flex-1 pr-2">
-                    <div className="flex items-center gap-1 truncate font-semibold">
-                      {locked && <Lock className="h-3 w-3 shrink-0" />}
-                      <span className="truncate">
-                        #{item.num} {ev.name}
-                      </span>
-                    </div>
-                    <div className={`text-[11px] ${isSelected ? 'text-blue-100' : 'text-slate-400'}`}>
-                      {item.time && `${item.time} · `}
-                      {ev.type === 'T' ? '徑賽' : '田賽'} ·{' '}
-                      {ev.round === 'HEAT' ? '初賽' : ev.round === 'FINAL' ? '決賽' : '直接決賽'}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {allDone && (
-                      <CheckCircle2
-                        className={`h-4 w-4 ${isSelected ? 'text-emerald-200' : 'text-emerald-600'}`}
-                      />
-                    )}
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                        isSelected ? 'bg-blue-500 text-white' : 'bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      {doneCount}/{rows.length}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+      {/* ================= 角色：司令台 ================= */}
+      {selectedRole === 'COMMAND' && (
+        <CommandDeskView
+          db={db}
+          operatorName={operatorName}
+          onToggleHandled={onToggleAnnouncementHandled}
+          onRefreshAll={onRefreshAllLanes}
+        />
+      )}
 
-        {/* 右側成績錄入主區域 */}
-        <div className="space-y-4 lg:col-span-8">
-          {activeEvent ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-xl font-bold text-slate-900">{activeEvent.name}</h2>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                        activeEvent.type === 'T'
-                          ? 'bg-indigo-100 text-indigo-700'
-                          : 'bg-emerald-100 text-emerald-700'
-                      }`}
-                    >
-                      {activeEvent.type === 'T' ? '徑賽（秒數越小越快）' : '田賽（米數越大越佳）'}
-                    </span>
-                    {activeEvent.doublePoints && (
-                      <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
-                        雙倍計分
-                      </span>
-                    )}
-                    {isEventLocked && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-bold text-white">
-                        <Lock className="h-3 w-3" /> 已鎖定
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-4 text-xs text-slate-500">
-                    <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
-                      <Award className="h-3.5 w-3.5" />
-                      大會紀錄：{activeEvent.record || '暫無'}
-                      {activeEvent.recordHolder && ` (${activeEvent.recordHolder})`}
-                    </span>
-                    {activeEvent.standard && <span>達標標準：{activeEvent.standard}</span>}
-                  </div>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {eventRows.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleToggleLock}
-                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
-                        isEventLocked
-                          ? 'border-slate-800 bg-slate-800 text-white hover:bg-slate-700'
-                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      {isEventLocked ? (
-                        <>
-                          <Unlock className="h-3.5 w-3.5" /> 解鎖修改
-                        </>
-                      ) : (
-                        <>
-                          <Lock className="h-3.5 w-3.5" /> 核對鎖定
-                        </>
-                      )}
-                    </button>
-                  )}
-                  {activeEvent.round === 'HEAT' && activeEvent.linkedFinalCode && (
-                    <button
-                      onClick={handleAdvanceFinal}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700"
-                    >
-                      一鍵晉級「{activeEvent.linkedFinalCode}」 <ArrowRight className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
+      {/* ================= 角色：觀測員 ================= */}
+      {selectedRole === 'OBSERVER' && (
+        <ObserverView db={db} onRefreshAll={onRefreshAllLanes} />
+      )}
+
+      {/* ================= 角色：徑項起點／徑項終點／跳遠／擲項 ================= */}
+      {selectedRole !== 'COMMAND' && selectedRole !== 'OBSERVER' && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* 左側項目清單 */}
+          <div className="lg:col-span-4 xl:col-span-3">
+            <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-xs">
+              <div className="mb-2 flex items-center justify-between px-1">
+                <span className="text-xs font-extrabold text-slate-700">
+                  {currentRoleMeta.label} 項目 ({roleEvents.length})
+                </span>
               </div>
+              <div className="max-h-[65vh] space-y-1.5 overflow-y-auto pr-0.5">
+                {roleEvents.length === 0 ? (
+                  <div className="p-4 text-center text-xs text-slate-400">
+                    此崗位目前沒有對應的比賽項目
+                  </div>
+                ) : (
+                  roleEvents.map((ev) => {
+                    const rows = db.laneResults.filter((r) => r.eventCode === ev.code);
+                    const total = rows.length;
+                    const done =
+                      selectedRole === 'TRACK_START'
+                        ? rows.filter(
+                            (r) => r.checkedIn || r.status === 'ABS' || r.status === 'DNS' || r.status === 'OK'
+                          ).length
+                        : rows.filter((r) => r.status !== '').length;
+                    const completed = rows.some((r) => r.locked);
+                    const prg = progOrderMap.get(ev.code);
+                    const active = ev.code === selectedCode;
 
-              {rapidMode && !isEventLocked && (
-                <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-xs text-amber-900">
-                  <strong>極速輸入提示：</strong>
-                  {activeEvent.type === 'T'
-                    ? '直接輸入純數字按 Enter 即可自動補小數點並跳下一線道（例：輸入 1452 → 14.52、輸入 10437 → 01:04.37）。'
-                    : '直接輸入純數字按 Enter 自動轉米數並跳下一試跳（例：325 → 3.25、2607 → 26.07）；可點「X / -」快速標記犯規或免跳。'}
-                </div>
-              )}
+                    return (
+                      <button
+                        key={ev.code}
+                        type="button"
+                        onClick={() => setSelectedCode(ev.code)}
+                        className={`flex w-full flex-col rounded-xl border p-2.5 text-left transition ${
+                          active
+                            ? 'border-teal-500 bg-teal-50/70 ring-1 ring-teal-400'
+                            : 'border-slate-200 bg-white hover:border-teal-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-mono text-[11px] font-bold text-teal-700">
+                            {prg ? `#${prg.eventNum} ${prg.time}` : ev.code}
+                          </span>
+                          {completed && (
+                            <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                              已完成賽事
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 truncate text-sm font-bold text-slate-900">
+                          {ev.name}
+                        </div>
+                        <div className="mt-1 text-[11px] text-slate-500">
+                          {selectedRole === 'TRACK_START' ? '點名' : '錄入'}：{done} / {total}
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
 
-              {groupedHeats.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-slate-200 py-14 text-center text-sm text-slate-400">
-                  此項目尚未有參賽線道名單，請先至「賽程與分組」完成分組編道或由初賽晉級。
-                </div>
-              ) : (
-                <div className="space-y-5">
-                  {groupedHeats.map(([heatNum, rows]) => (
-                    <div key={heatNum} className="overflow-x-auto rounded-xl border border-slate-200">
-                      <div className="bg-slate-100 px-4 py-2 text-xs font-bold text-slate-700">
-                        {activeEvent.type === 'F' ? '田賽成績登記表' : `第 ${heatNum} 組`}
+          {/* 右側點名與成績錄入工作區 */}
+          <div className="space-y-4 lg:col-span-8 xl:col-span-9">
+            {!selectedEvent ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+                請從左側選擇一個比賽項目
+              </div>
+            ) : (
+              <>
+                {/* 項目資訊與功能列 */}
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-xl font-extrabold text-slate-900">
+                          {selectedEvent.name}
+                        </h2>
+                        {isEventCompleted && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-extrabold text-emerald-800">
+                            <Lock className="h-3 w-3" /> 已完成賽事
+                          </span>
+                        )}
                       </div>
-                      <table className="w-full text-left text-xs">
-                        <thead className="bg-slate-50 text-slate-500">
-                          <tr>
-                            <th className="px-2.5 py-2">{activeEvent.type === 'F' ? '次序' : '線道'}</th>
-                            <th className="px-2.5 py-2">班別 / 姓名</th>
-                            {activeEvent.type === 'F' && (
+                      <div className="mt-1 flex flex-wrap gap-3 text-xs text-slate-500">
+                        <span>
+                          大會紀錄：
+                          <strong className="text-teal-700">
+                            {selectedEvent.record || '無'}
+                          </strong>
+                          {selectedEvent.recordHolder ? ` (${selectedEvent.recordHolder})` : ''}
+                        </span>
+                        {selectedEvent.standard && (
+                          <span>達標：{selectedEvent.standard}</span>
+                        )}
+                        <span className="text-slate-400">
+                          點擊方格即彈出 0-9 / 小數點 / 犯規 鍵盤（輸入 12 自動補 12.00）
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {completedHeatsCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowCompletedHeats((v) => !v)}
+                          className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold ${
+                            showCompletedHeats
+                              ? 'border-teal-500 bg-teal-50 text-teal-800'
+                              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {showCompletedHeats ? (
+                            <EyeOff className="h-3.5 w-3.5" />
+                          ) : (
+                            <Eye className="h-3.5 w-3.5" />
+                          )}
+                          {showCompletedHeats
+                            ? `隱藏已完成組別 (${completedHeatsCount})`
+                            : `顯示已完成組別 (${completedHeatsCount})`}
+                        </button>
+                      )}
+
+                      {selectedRole !== 'TRACK_START' && (
+                        <>
+                          {selectedEvent.round === 'HEAT' && selectedEvent.linkedFinalCode && (
+                            <button
+                              type="button"
+                              onClick={handlePromoteToFinal}
+                              className="inline-flex items-center gap-1 rounded-xl bg-amber-400 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-amber-300"
+                            >
+                              <ArrowRight className="h-3.5 w-3.5" /> 一鍵晉級決賽
+                            </button>
+                          )}
+                          {eventRows.some((r) => r.isNewRecord && r.status === 'OK') && (
+                            <button
+                              type="button"
+                              onClick={handleUpdateSchoolRecord}
+                              className="inline-flex items-center gap-1 rounded-xl bg-amber-300 px-3 py-1.5 text-xs font-black text-black ring-1 ring-amber-500 hover:bg-amber-400"
+                            >
+                              <Sparkles className="h-3.5 w-3.5" /> 更新大會紀錄
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={handleToggleCompleteEvent}
+                            className={`inline-flex items-center gap-1 rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition ${
+                              isEventCompleted
+                                ? 'bg-slate-200 text-slate-800 hover:bg-slate-300'
+                                : 'bg-teal-600 text-white hover:bg-teal-700'
+                            }`}
+                          >
+                            {isEventCompleted ? (
                               <>
-                                <th className="px-1.5 py-2 text-center">第1次</th>
-                                <th className="px-1.5 py-2 text-center">第2次</th>
-                                <th className="px-1.5 py-2 text-center">第3次</th>
-                                <th className="px-1 py-2 text-center">快鍵</th>
+                                <Unlock className="h-3.5 w-3.5" /> 重新開放編輯
+                              </>
+                            ) : (
+                              <>
+                                <CheckCircle2 className="h-3.5 w-3.5" /> 完成賽事
                               </>
                             )}
-                            <th className="px-2.5 py-2">
-                              {activeEvent.type === 'F' ? '最佳成績' : '時間成績'}
-                            </th>
-                            <th className="px-2 py-2 text-center">狀態</th>
-                            <th className="px-2 py-2 text-center">總名次</th>
-                            <th className="px-2 py-2 text-right">得分</th>
-                            <th className="px-2.5 py-2">紀錄 / 備註</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {rows.map((r) => {
-                            const rIdx = rowIndexMap.get(r.id) ?? 0;
-                            return (
-                              <tr
-                                key={r.id}
-                                className={
-                                  r.isNewRecord
-                                    ? 'bg-amber-50/70'
-                                    : r.status === 'ABS' || r.status === 'DQ'
-                                      ? 'bg-slate-50 text-slate-400'
-                                      : 'hover:bg-slate-50/80'
-                                }
-                              >
-                                <td className="px-2.5 py-2 font-mono font-bold text-blue-700">
-                                  {r.laneNo}
-                                </td>
-                                <td className="px-2.5 py-2">
-                                  <div className="font-semibold text-slate-900">
-                                    <span className="mr-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600">
-                                      {r.className}
-                                    </span>
-                                    {r.cname}
-                                  </div>
-                                  <div className="text-[11px] text-slate-400">{r.athleteNo}</div>
-                                </td>
-                                {activeEvent.type === 'F' && (
-                                  <>
-                                    {[0, 1, 2].map((aIdx) => (
-                                      <td key={aIdx} className="px-1 py-2 text-center">
-                                        <input
-                                          ref={(el) => {
-                                            inputRefs.current[`att_${r.id}_${aIdx}`] = el;
-                                          }}
-                                          disabled={isEventLocked}
-                                          placeholder="-"
-                                          value={r.attempts?.[aIdx] || ''}
-                                          onChange={(e) =>
-                                            handleAttemptChange(r.id, aIdx, e.target.value)
-                                          }
-                                          onBlur={(e) =>
-                                            handleAttemptBlurOrEnter(
-                                              r.id,
-                                              aIdx,
-                                              e.target.value,
-                                              rIdx,
-                                              false
-                                            )
-                                          }
-                                          onKeyDown={(e) => {
-                                            if (e.key === 'Enter') {
-                                              e.preventDefault();
-                                              handleAttemptBlurOrEnter(
-                                                r.id,
-                                                aIdx,
-                                                e.currentTarget.value,
-                                                rIdx,
-                                                true
-                                              );
-                                            }
-                                          }}
-                                          className="w-14 rounded border border-slate-300 px-1.5 py-1 text-center font-mono text-xs focus:border-blue-500 focus:outline-none disabled:bg-slate-100"
-                                        />
-                                      </td>
-                                    ))}
-                                    <td className="px-1 py-2 text-center">
-                                      <div className="inline-flex gap-1">
-                                        <button
-                                          type="button"
-                                          disabled={isEventLocked}
-                                          onClick={() => handleQuickFieldMark(r.id, 'X')}
-                                          title="填入犯規 X"
-                                          className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 hover:bg-rose-200 disabled:opacity-40"
-                                        >
-                                          X
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={isEventLocked}
-                                          onClick={() => handleQuickFieldMark(r.id, '-')}
-                                          title="填入免跳 -"
-                                          className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600 hover:bg-slate-200 disabled:opacity-40"
-                                        >
-                                          -
-                                        </button>
-                                      </div>
-                                    </td>
-                                  </>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleExportCsv}
+                            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <Download className="h-3.5 w-3.5" /> CSV
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 色塊圖例 */}
+                  {selectedRole !== 'TRACK_START' && (
+                    <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-2.5 text-[11px] font-bold text-black">
+                      <span className="inline-flex items-center gap-1">
+                        <span className="h-3.5 w-5 rounded border border-emerald-500 bg-emerald-200" />
+                        已輸入成績
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="h-3.5 w-5 rounded border border-red-500 bg-red-300" />
+                        犯規 (DQ)
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="h-3.5 w-5 rounded border border-amber-500 bg-amber-300" />
+                        破紀錄
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-slate-500">
+                        <span className="h-3.5 w-5 rounded border border-slate-300 bg-slate-200" />
+                        缺席（灰階，點擊可改回出席）
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* 各組（Heat）清單 */}
+                {heats.length === 0 ? (
+                  <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+                    此項目尚未產生分組線道，請先到「賽程編道」產生名單。
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {heats.map(([heatNum, heatRows]) => {
+                      const heatDone = heatRows.every((r) => Boolean(r.heatDone));
+                      if (heatDone && !showCompletedHeats) return null;
+
+                      const rollCallDone = isHeatRollCallDone(heatRows);
+                      const finishStatus = getHeatFinishStatus(heatRows);
+
+                      return (
+                        <div
+                          key={heatNum}
+                          className={`overflow-hidden rounded-2xl border-2 bg-white shadow-xs ${
+                            heatDone ? 'border-slate-300 opacity-85' : 'border-teal-200'
+                          }`}
+                        >
+                          {/* 組別標題列 */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-teal-50/50 px-4 py-2.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded-lg bg-teal-700 px-2.5 py-0.5 text-xs font-extrabold text-white">
+                                第 {heatNum} 組 ({heatRows.length} 人)
+                              </span>
+
+                              {/* 徑項起點：顯示終點是否已錄入該 Heat */}
+                              {selectedRole === 'TRACK_START' && (
+                                <span
+                                  className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                                    finishStatus.allRecorded
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : finishStatus.anyRecorded
+                                        ? 'bg-amber-100 text-amber-800'
+                                        : 'bg-slate-200 text-slate-700'
+                                  }`}
+                                >
+                                  {finishStatus.allRecorded
+                                    ? `終點已錄入 ✓ (${finishStatus.recorded}/${finishStatus.expected})`
+                                    : finishStatus.anyRecorded
+                                      ? `終點錄入中 (${finishStatus.recorded}/${finishStatus.expected})`
+                                      : '終點尚未錄入'}
+                                </span>
+                              )}
+
+                              {/* 田賽：尚未點名提醒 */}
+                              {currentRoleMeta.needsRollCallBeforeEntry && !rollCallDone && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-200 px-2.5 py-0.5 text-xs font-extrabold text-black">
+                                  <AlertTriangle className="h-3.5 w-3.5 text-amber-800" />
+                                  請先點名再錄入成績
+                                </span>
+                              )}
+
+                              {heatDone && (
+                                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                                  已完成記錄
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              {(selectedRole === 'TRACK_START' ||
+                                currentRoleMeta.needsRollCallBeforeEntry) &&
+                                !isEventCompleted && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMarkHeatAllPresent(heatNum, heatRows)}
+                                    className="inline-flex items-center gap-1 rounded-xl border border-teal-300 bg-white px-2.5 py-1 text-xs font-bold text-teal-800 hover:bg-teal-50"
+                                  >
+                                    <CheckCheck className="h-3.5 w-3.5" /> 全組報到
+                                  </button>
                                 )}
-                                <td className="px-2.5 py-2">
-                                  <input
-                                    ref={(el) => {
-                                      inputRefs.current[`rec_${r.id}`] = el;
-                                    }}
-                                    disabled={isEventLocked}
-                                    placeholder={activeEvent.type === 'T' ? '如 1452' : '如 3.25m'}
-                                    value={r.record}
-                                    onChange={(e) => handleRecordChange(r.id, e.target.value)}
-                                    onBlur={(e) =>
-                                      handleRecordBlurOrEnter(r.id, e.target.value, rIdx, false)
-                                    }
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter') {
-                                        e.preventDefault();
-                                        handleRecordBlurOrEnter(
-                                          r.id,
-                                          e.currentTarget.value,
-                                          rIdx,
-                                          true
-                                        );
-                                      }
-                                    }}
-                                    className="w-24 rounded-lg border border-slate-300 px-2 py-1 font-mono text-xs font-bold text-slate-900 focus:border-blue-500 focus:outline-none disabled:bg-slate-100"
-                                  />
-                                </td>
-                                <td className="px-2 py-2 text-center">
-                                  <div className="inline-flex gap-1">
-                                    {(['ABS', 'DQ', 'DNF'] as const).map((st) => (
-                                      <button
-                                        key={st}
-                                        type="button"
-                                        disabled={isEventLocked}
-                                        onClick={() => handleStatusToggle(r.id, st)}
-                                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold transition disabled:opacity-40 ${
-                                          r.status === st
-                                            ? 'bg-red-600 text-white'
-                                            : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
-                                        }`}
-                                      >
-                                        {st}
-                                      </button>
+
+                              {!isEventCompleted && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleHeatDone(heatNum, heatRows, !heatDone)}
+                                  className={`inline-flex items-center gap-1 rounded-xl px-3 py-1 text-xs font-extrabold transition ${
+                                    heatDone
+                                      ? 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                                      : 'bg-teal-600 text-white hover:bg-teal-700'
+                                  }`}
+                                >
+                                  <Check className="h-3.5 w-3.5" />
+                                  {heatDone ? '取消完成（保持顯示）' : '完成記錄'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* 組別名單與輸入表格 */}
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left text-sm">
+                              <thead>
+                                <tr className="border-b border-slate-100 bg-slate-50 text-xs text-slate-500">
+                                  <th className="px-3 py-2">線道</th>
+                                  <th className="px-3 py-2">班別 / 姓名</th>
+                                  {(selectedRole === 'TRACK_START' ||
+                                    currentRoleMeta.needsRollCallBeforeEntry) && (
+                                    <th className="px-3 py-2">檢錄點名</th>
+                                  )}
+                                  {selectedRole !== 'TRACK_START' &&
+                                    (selectedEvent.type === 'F' ? (
+                                      <>
+                                        <th className="px-2 py-2 text-center">第 1 次</th>
+                                        <th className="px-2 py-2 text-center">第 2 次</th>
+                                        <th className="px-2 py-2 text-center">第 3 次</th>
+                                        <th className="px-2 py-2 text-center">最佳</th>
+                                      </>
+                                    ) : (
+                                      <th className="px-3 py-2">成績（如 12.34）</th>
                                     ))}
-                                  </div>
-                                </td>
-                                <td className="px-2 py-2 text-center">
-                                  {r.finalPos ? (
-                                    <span
-                                      className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
-                                        r.finalPos === 1
-                                          ? 'bg-amber-400 text-amber-950'
-                                          : r.finalPos === 2
-                                            ? 'bg-slate-300 text-slate-800'
-                                            : r.finalPos === 3
-                                              ? 'bg-orange-300 text-orange-950'
-                                              : 'bg-slate-100 text-slate-600'
+                                  {selectedRole !== 'TRACK_START' && (
+                                    <>
+                                      <th className="px-2 py-2 text-center">名次</th>
+                                      <th className="px-2 py-2 text-center">得分</th>
+                                    </>
+                                  )}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {heatRows.map((row) => {
+                                  const isAbsent = row.status === 'ABS' || row.status === 'DNS';
+                                  const attempts = row.attempts || ['', '', ''];
+                                  return (
+                                    <tr
+                                      key={row.id}
+                                      className={`border-b border-slate-100 transition ${
+                                        isAbsent
+                                          ? 'bg-slate-100 text-slate-400 grayscale'
+                                          : 'bg-white hover:bg-teal-50/20'
                                       }`}
                                     >
-                                      {r.finalPos}
-                                    </span>
-                                  ) : (
-                                    '—'
-                                  )}
-                                </td>
-                                <td className="px-2 py-2 text-right font-mono font-bold text-emerald-700">
-                                  {r.totalScore > 0
-                                    ? `+${r.totalScore}`
-                                    : r.totalScore < 0
-                                      ? r.totalScore
-                                      : '0'}
-                                </td>
-                                <td className="px-2.5 py-2">
-                                  <div className="flex flex-wrap items-center gap-1">
-                                    {r.isNewRecord && (
-                                      <>
-                                        <span className="inline-flex items-center gap-0.5 rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                                          <Flame className="h-3 w-3" /> 破紀錄
-                                        </span>
-                                        <button
-                                          type="button"
-                                          onClick={() => handleAdoptNewRecord(r)}
-                                          className="inline-flex items-center gap-0.5 rounded border border-amber-500 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 hover:bg-amber-50"
-                                        >
-                                          <Sparkles className="h-2.5 w-2.5" /> 更新紀錄
-                                        </button>
-                                      </>
-                                    )}
-                                    {!r.isNewRecord && r.remarks && (
-                                      <span className="text-[11px] text-slate-500">{r.remarks}</span>
-                                    )}
-                                  </div>
-                                  {r.updatedBy && (
-                                    <div className="mt-0.5 text-[10px] text-slate-400">
-                                      {r.updatedBy}
-                                      {r.updatedAt && ` · ${formatShortTime(r.updatedAt)}`}
-                                    </div>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-slate-400">
-              請從左側選擇項目開始錄入成績。
-            </div>
-          )}
-        </div>
-      </div>
+                                      <td className="px-3 py-2.5 font-mono font-extrabold text-teal-800">
+                                        {row.laneNo}
+                                      </td>
+                                      <td className="px-3 py-2.5">
+                                        <div className="flex items-center gap-2">
+                                          <span className="font-bold text-slate-900">
+                                            {row.cname}
+                                          </span>
+                                          <span className="text-xs text-slate-500">
+                                            {row.className}
+                                            {row.classNo ? `(${row.classNo})` : ''}
+                                          </span>
+                                          {isAbsent && (
+                                            <span className="rounded bg-slate-300 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
+                                              缺席
+                                            </span>
+                                          )}
+                                          {row.isNewRecord && row.status === 'OK' && (
+                                            <span className="inline-flex items-center gap-0.5 rounded bg-amber-300 px-1.5 py-0.5 text-[10px] font-black text-black">
+                                              <Flame className="h-3 w-3" /> 破紀錄
+                                            </span>
+                                          )}
+                                        </div>
+                                        {row.updatedBy && (
+                                          <div className="text-[10px] text-slate-400">
+                                            最後更新：{row.updatedBy}
+                                          </div>
+                                        )}
+                                      </td>
 
-      {/* 成績修改審計日誌彈窗（追查哪位老師修改了什麼） */}
+                                      {/* 檢錄點名操作欄 */}
+                                      {(selectedRole === 'TRACK_START' ||
+                                        currentRoleMeta.needsRollCallBeforeEntry) && (
+                                        <td className="px-3 py-2.5">
+                                          <div className="flex items-center gap-1.5">
+                                            <button
+                                              type="button"
+                                              disabled={isEventCompleted}
+                                              onClick={() => handleMarkPresence(row, 'PRESENT')}
+                                              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+                                                row.checkedIn && !isAbsent
+                                                  ? 'bg-teal-600 text-white'
+                                                  : 'bg-slate-100 text-slate-600 hover:bg-teal-50'
+                                              }`}
+                                            >
+                                              <UserCheck className="h-3.5 w-3.5" />
+                                              {isAbsent ? '改回出席' : '報到'}
+                                            </button>
+                                            <button
+                                              type="button"
+                                              disabled={isEventCompleted}
+                                              onClick={() => handleMarkPresence(row, 'ABS')}
+                                              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+                                                isAbsent
+                                                  ? 'bg-slate-700 text-white'
+                                                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                              }`}
+                                            >
+                                              <UserX className="h-3.5 w-3.5" /> 缺席
+                                            </button>
+                                          </div>
+                                        </td>
+                                      )}
+
+                                      {/* 成績輸入格（點擊彈出自訂數字鍵盤） */}
+                                      {selectedRole !== 'TRACK_START' &&
+                                        (selectedEvent.type === 'F' ? (
+                                          <>
+                                            {[0, 1, 2].map((i) => (
+                                              <td key={i} className="px-1.5 py-2 text-center">
+                                                <button
+                                                  type="button"
+                                                  disabled={isEventCompleted}
+                                                  onClick={() =>
+                                                    handleOpenScoreKeypad(row, heatRows, i)
+                                                  }
+                                                  className={`h-10 w-20 rounded-xl border-2 font-mono text-sm transition active:scale-95 disabled:opacity-60 ${getAttemptCellColorClass(
+                                                    attempts[i],
+                                                    row
+                                                  )}`}
+                                                >
+                                                  {attempts[i] || (
+                                                    <span className="text-xs font-normal text-slate-400">
+                                                      如 3.25
+                                                    </span>
+                                                  )}
+                                                </button>
+                                              </td>
+                                            ))}
+                                            <td className="px-2 py-2 text-center">
+                                              <span
+                                                className={`inline-block rounded-lg border px-2.5 py-1 font-mono text-xs ${getScoreCellColorClass(
+                                                  row
+                                                )}`}
+                                              >
+                                                {row.status === 'DQ'
+                                                  ? '犯規'
+                                                  : row.record || '—'}
+                                              </span>
+                                            </td>
+                                          </>
+                                        ) : (
+                                          <td className="px-3 py-2">
+                                            <button
+                                              type="button"
+                                              disabled={isEventCompleted}
+                                              onClick={() => handleOpenScoreKeypad(row, heatRows)}
+                                              className={`h-10 w-36 rounded-xl border-2 px-3 text-left font-mono text-base transition active:scale-95 disabled:opacity-60 ${getScoreCellColorClass(
+                                                row
+                                              )}`}
+                                            >
+                                              {row.status === 'DQ' ? (
+                                                '犯規 (DQ)'
+                                              ) : row.record ? (
+                                                row.record
+                                              ) : (
+                                                <span className="text-xs font-normal text-slate-400">
+                                                  如 12.34
+                                                </span>
+                                              )}
+                                            </button>
+                                          </td>
+                                        ))}
+
+                                      {selectedRole !== 'TRACK_START' && (
+                                        <>
+                                          <td className="px-2 py-2 text-center font-bold text-slate-800">
+                                            {row.finalPos ? `第 ${row.finalPos} 名` : '—'}
+                                          </td>
+                                          <td className="px-2 py-2 text-center font-mono font-bold text-teal-800">
+                                            {row.totalScore || 0}
+                                          </td>
+                                        </>
+                                      )}
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {heats.every(([, rows]) => rows.every((r) => Boolean(r.heatDone))) &&
+                      !showCompletedHeats && (
+                        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6 text-center">
+                          <div className="text-base font-extrabold text-emerald-900">
+                            本項目全部組別均已完成記錄 🎉
+                          </div>
+                          <div className="mt-2 flex justify-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setShowCompletedHeats(true)}
+                              className="rounded-xl border border-emerald-300 bg-white px-4 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                            >
+                              顯示已完成組別
+                            </button>
+                            {selectedRole !== 'TRACK_START' && !isEventCompleted && (
+                              <button
+                                type="button"
+                                onClick={handleToggleCompleteEvent}
+                                className="rounded-xl bg-teal-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-teal-700"
+                              >
+                                標記「完成賽事」
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 請先點名提示彈窗 */}
+      {rollCallPromptHeat !== null && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={() => setRollCallPromptHeat(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2 text-amber-600">
+              <AlertTriangle className="h-6 w-6" />
+              <h3 className="text-lg font-extrabold text-slate-900">請先點名！</h3>
+            </div>
+            <p className="mt-2 text-sm text-slate-600">
+              開始輸入第 {rollCallPromptHeat} 組的賽事成績前，請先為本組學生點名（缺席同學將自動灰階顯示，稍後仍可改回出席）。
+            </p>
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = heats.find(([h]) => h === rollCallPromptHeat);
+                  if (target) handleMarkHeatAllPresent(target[0], target[1]);
+                  setRollCallPromptHeat(null);
+                }}
+                className="flex-1 rounded-xl bg-teal-600 py-2.5 text-sm font-extrabold text-white hover:bg-teal-700"
+              >
+                一鍵全組報到
+              </button>
+              <button
+                type="button"
+                onClick={() => setRollCallPromptHeat(null)}
+                className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"
+              >
+                手動逐一點名
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 自訂 0-9 / 小數點 / Backspace / 犯規 數字鍵盤 */}
+      <ScoreKeypadModal
+        open={Boolean(keypadTarget && selectedEvent)}
+        title={
+          keypadTarget
+            ? `${keypadTarget.row.className}${
+                keypadTarget.row.classNo ? `(${keypadTarget.row.classNo})` : ''
+              } ${keypadTarget.row.cname}`
+            : ''
+        }
+        subtitle={
+          selectedEvent
+            ? `${selectedEvent.name}${
+                keypadTarget?.attemptIdx !== undefined
+                  ? ` · 第 ${keypadTarget.attemptIdx + 1} 次試跳/擲`
+                  : ` · 第 ${keypadTarget?.row.heatNum} 組 第 ${keypadTarget?.row.laneNo} 道`
+              }`
+            : ''
+        }
+        eventType={selectedEvent?.type || 'T'}
+        initialValue={
+          keypadTarget
+            ? keypadTarget.attemptIdx !== undefined
+              ? keypadTarget.row.attempts?.[keypadTarget.attemptIdx] || ''
+              : keypadTarget.row.record || ''
+            : ''
+        }
+        isCurrentlyDq={keypadTarget?.row.status === 'DQ'}
+        onConfirmValue={handleKeypadConfirm}
+        onMarkDq={handleKeypadMarkDq}
+        onClose={() => setKeypadTarget(null)}
+      />
+
+      {/* 審計日誌彈窗 */}
       {showAuditModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="flex max-h-[85vh] w-full max-w-4xl flex-col rounded-2xl bg-white p-6 shadow-2xl">
-            <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="flex items-center gap-2 text-lg font-bold text-slate-900">
-                  <History className="h-5 w-5 text-blue-600" />
-                  成績錄入與修改審計日誌
-                </h3>
-                <p className="text-xs text-slate-500">
-                  自動追蹤每一次成績輸入、修改前／後數值、缺席標記、檢錄報到與項目鎖定紀錄
-                </p>
-              </div>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={() => setShowAuditModal(false)}
+        >
+          <div
+            className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-3xl bg-white p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-lg font-extrabold text-slate-900">成績錄入與點名審計日誌</h3>
               <button
                 type="button"
                 onClick={() => setShowAuditModal(false)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                className="rounded-full bg-slate-100 p-1.5 text-slate-500 hover:bg-slate-200"
               >
-                <X className="h-5 w-5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
-
-            <div className="mb-3 flex flex-wrap items-center gap-2">
+            <div className="mt-3 flex flex-wrap items-center gap-2">
               <input
-                placeholder="搜尋老師、項目、學生姓名或修改內容..."
+                type="text"
                 value={auditSearch}
                 onChange={(e) => setAuditSearch(e.target.value)}
-                className="min-w-[200px] flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                placeholder="搜尋老師、學生或項目..."
+                className="flex-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs focus:border-teal-500 focus:outline-none"
               />
               <select
                 value={auditTeacherFilter}
                 onChange={(e) => setAuditTeacherFilter(e.target.value)}
-                className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                className="rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs"
               >
-                <option value="ALL">全部老師 ({auditTeachers.length})</option>
+                <option value="ALL">所有老師</option>
                 {auditTeachers.map((t) => (
                   <option key={t} value={t}>
                     {t}
                   </option>
                 ))}
               </select>
-              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={auditEventOnly}
-                  onChange={(e) => setAuditEventOnly(e.target.checked)}
-                />
-                只看目前項目
-              </label>
-              <button
-                type="button"
-                onClick={handleExportAuditCsv}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                <Download className="h-3.5 w-3.5" /> 匯出 CSV
-              </button>
+              {selectedCode && (
+                <label className="inline-flex items-center gap-1 text-xs text-slate-600">
+                  <input
+                    type="checkbox"
+                    checked={auditEventOnly}
+                    onChange={(e) => setAuditEventOnly(e.target.checked)}
+                  />
+                  只看目前項目
+                </label>
+              )}
             </div>
-
-            <div className="flex-1 overflow-auto rounded-xl border border-slate-200">
-              <table className="w-full text-left text-xs">
-                <thead className="sticky top-0 bg-slate-100 text-slate-600">
-                  <tr>
-                    <th className="px-3 py-2">時間</th>
-                    <th className="px-3 py-2">操作老師</th>
-                    <th className="px-3 py-2">比賽項目</th>
-                    <th className="px-3 py-2">學生 / 對象</th>
-                    <th className="px-3 py-2">變更內容（舊值 → 新值）</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredLogs.map((l) => (
-                    <tr key={l.id} className="hover:bg-slate-50">
-                      <td className="whitespace-nowrap px-3 py-2 font-mono text-[11px] text-slate-500">
-                        {formatFullTime(l.timestamp)}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2 font-bold text-blue-700">
-                        {l.teacher}
-                      </td>
-                      <td className="px-3 py-2 font-medium text-slate-800">{l.eventName}</td>
-                      <td className="px-3 py-2 font-semibold text-slate-900">{l.targetLabel}</td>
-                      <td className="px-3 py-2 text-slate-700">{l.detail}</td>
-                    </tr>
-                  ))}
-                  {filteredLogs.length === 0 && (
-                    <tr>
-                      <td colSpan={5} className="px-4 py-12 text-center text-slate-400">
-                        尚無符合條件的成績修改紀錄。
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+            <div className="mt-3 flex-1 space-y-1.5 overflow-y-auto">
+              {filteredLogs.length === 0 ? (
+                <div className="py-8 text-center text-xs text-slate-400">尚無符合的日誌記錄</div>
+              ) : (
+                filteredLogs.map((l) => (
+                  <div
+                    key={l.id}
+                    className="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-xs"
+                  >
+                    <div className="flex items-center justify-between text-[11px] text-slate-400">
+                      <span className="font-bold text-teal-800">{l.teacher}</span>
+                      <span>{formatFullTime(l.timestamp)}</span>
+                    </div>
+                    <div className="mt-0.5 text-slate-800">
+                      <span className="font-bold">{l.eventName}</span> · {l.targetLabel}：
+                      <span>{l.detail}</span>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>

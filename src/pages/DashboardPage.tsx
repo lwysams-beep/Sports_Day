@@ -309,10 +309,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ db, serverInfo, on
                 </a>
                 <button
                   type="button"
-                  onClick={() => onNavigate('marshalling')}
+                  onClick={() => onNavigate('results')}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700"
                 >
-                  <UserCheck className="h-3.5 w-3.5" /> 開啟檢錄手機點名
+                  <UserCheck className="h-3.5 w-3.5" /> 進入崗位點名／錄入
                 </button>
               </div>
             </div>

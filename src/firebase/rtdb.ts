@@ -383,6 +383,7 @@ function parsePrivateSnapshot(raw: Record<string, unknown> | null): SportsDataba
     serviceTeams,
     archives,
     auditLogs,
+    handledAnnouncements: (raw.handledAnnouncements || {}) as SportsDatabase['handledAnnouncements'],
   };
 }
 
@@ -604,6 +605,7 @@ export async function loadCoreDatabaseOnce(): Promise<SportsDatabase | null> {
     laneSnap,
     brkSnap,
     teamSnap,
+    annSnap,
   ] = await Promise.all([
     get(ref(db, `${PRIVATE_PATH}/config`)),
     get(ref(db, `${PRIVATE_PATH}/version`)),
@@ -615,6 +617,7 @@ export async function loadCoreDatabaseOnce(): Promise<SportsDatabase | null> {
     get(ref(db, `${PRIVATE_PATH}/laneResults`)),
     get(ref(db, `${PRIVATE_PATH}/brokenRecords`)),
     get(ref(db, `${PRIVATE_PATH}/serviceTeams`)),
+    get(ref(db, `${PRIVATE_PATH}/handledAnnouncements`)),
   ]);
 
   if (!cfgSnap.exists()) return null;
@@ -629,6 +632,7 @@ export async function loadCoreDatabaseOnce(): Promise<SportsDatabase | null> {
     laneResults: laneSnap.val(),
     brokenRecords: brkSnap.val(),
     serviceTeams: teamSnap.val(),
+    handledAnnouncements: annSnap.val(),
   });
 }
 
@@ -736,6 +740,7 @@ export async function writeFullDatabaseFirebase(
     ),
     [`${PRIVATE_PATH}/brokenRecords`]: stripUndefined(payload.brokenRecords || []),
     [`${PRIVATE_PATH}/serviceTeams`]: stripUndefined(payload.serviceTeams || []),
+    [`${PRIVATE_PATH}/handledAnnouncements`]: stripUndefined(payload.handledAnnouncements || {}),
     [PUBLIC_PATH]: stripUndefined({
       enabled: publicEnabled,
       updatedAt: nowIso,
@@ -935,4 +940,14 @@ export async function restoreFirebaseBackup(filename: string): Promise<SportsDat
   if (!entry?.data) return null;
   await writeFullDatabaseFirebase(entry.data);
   return entry.data;
+}
+
+export async function setHandledAnnouncementFirebase(
+  announcementKey: string,
+  record: { handledAt: string; handledBy: string } | null
+): Promise<void> {
+  const safeKey = toRtdbKey(announcementKey);
+  await update(ref(getFirebaseDb()), {
+    [`${PRIVATE_PATH}/handledAnnouncements/${safeKey}`]: record ? stripUndefined(record) : null,
+  });
 }

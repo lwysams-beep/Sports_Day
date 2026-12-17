@@ -21,7 +21,7 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
-import type { EntryRecord, LaneResult, SportsDatabase } from './types.ts';
+import type { EntryRecord, LaneResult, ResultRole, SportsDatabase } from './types.ts';
 import {
   fetchAuthStatus,
   fetchDbMeta,
@@ -48,6 +48,7 @@ import {
   mutateEntriesFirebase,
   patchEventRowsFirebase,
   replaceEventResultsFirebase,
+  setHandledAnnouncementFirebase,
   subscribeFirebaseAuth,
   subscribeFirebaseConnection,
   subscribeSingleEventLanes,
@@ -74,8 +75,7 @@ const NAV_ITEMS: Array<{ key: PageKey; label: string; icon: React.ElementType }>
   { key: 'events', label: '比賽項目', icon: Flag },
   { key: 'entries', label: '報名系統', icon: ClipboardCheck },
   { key: 'programme', label: '賽程編道', icon: Calendar },
-  { key: 'marshalling', label: '檢錄點名', icon: UserCheck },
-  { key: 'results', label: '成績錄入', icon: Award },
+  { key: 'results', label: '成績錄入／點名', icon: Award },
   { key: 'championships', label: '冠軍總榜', icon: Trophy },
   { key: 'portfolio', label: '歷年檔案／升班', icon: GraduationCap },
   { key: 'print', label: '場刊／列印中心', icon: Printer },
@@ -128,6 +128,7 @@ function TeacherApp() {
     dbRef.current = db;
   }, [db]);
   const [page, setPage] = useState<PageKey>('dashboard');
+  const [selectedRole, setSelectedRole] = useState<ResultRole | null>(null);
   const [activeEventCode, setActiveEventCode] = useState<string | null>(null);
   const [mobileMode, setMobileMode] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -342,6 +343,46 @@ function TeacherApp() {
       setDb((prev) => (prev ? { ...prev, auditLogs } : prev));
     });
   }, [firebaseMode]);
+
+  const handleRefreshAllLanes = useCallback(() => {
+    if (firebaseMode) {
+      const cur = dbRef.current;
+      if (!cur) return;
+      void loadAllLaneResultsOnce(cur.events, cur.config).then((laneResults) => {
+        setDb((prev) => (prev ? { ...prev, laneResults } : prev));
+        notify('已更新全場最新成績與點名進度');
+      });
+    } else {
+      void syncFromServer(true).then(() => notify('已同步最新資料'));
+    }
+  }, [firebaseMode, notify]);
+
+  const handleToggleAnnouncementHandled = useCallback(
+    (key: string, handled: boolean) => {
+      const record = handled
+        ? { handledAt: new Date().toISOString(), handledBy: operatorName || '司令台' }
+        : null;
+      setDb((prev) => {
+        if (!prev) return prev;
+        const nextMap = { ...(prev.handledAnnouncements || {}) };
+        if (record) nextMap[key] = record;
+        else delete nextMap[key];
+        return { ...prev, handledAnnouncements: nextMap };
+      });
+      if (firebaseMode) {
+        void setHandledAnnouncementFirebase(key, record).catch(() => setSaveState('error'));
+      } else {
+        updateDb((prev) => {
+          const nextMap = { ...(prev.handledAnnouncements || {}) };
+          if (record) nextMap[key] = record;
+          else delete nextMap[key];
+          return { ...prev, handledAnnouncements: nextMap };
+        });
+      }
+      notify(handled ? '已標記為「已處理」' : '已移回「待處理」消息');
+    },
+    [firebaseMode, notify, operatorName]
+  );
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -857,10 +898,14 @@ function TeacherApp() {
         <MobileEntryView
           db={db}
           operatorName={operatorName}
+          selectedRole={selectedRole}
+          onSelectRole={setSelectedRole}
           saveState={saveState}
           online={firebaseMode ? firebaseOnline : true}
           onChangeOperatorName={updateOperatorName}
           onPatchEventRows={patchEventRows}
+          onToggleAnnouncementHandled={handleToggleAnnouncementHandled}
+          onRefreshAllLanes={handleRefreshAllLanes}
           onActiveEventChange={setActiveEventCode}
           onExitMobileMode={() => setMobileMode(false)}
           onNotify={notify}
@@ -1094,22 +1139,18 @@ function TeacherApp() {
           {page === 'programme' && (
             <ProgrammePage db={db} onUpdateDb={updateDb} onNotify={notify} />
           )}
-          {page === 'marshalling' && (
-            <MarshallingPage
-              db={db}
-              onPatchEventRows={patchEventRows}
-              onActiveEventChange={setActiveEventCode}
-              onNotify={notify}
-            />
-          )}
-          {page === 'results' && (
+          {(page === 'results' || page === 'marshalling') && (
             <ResultsPage
               db={db}
               operatorName={operatorName}
+              selectedRole={selectedRole}
+              onSelectRole={setSelectedRole}
               onChangeOperatorName={updateOperatorName}
               onUpdateDb={updateDb}
               onSaveEventResults={saveSingleEventResults}
               onPatchEventRows={patchEventRows}
+              onToggleAnnouncementHandled={handleToggleAnnouncementHandled}
+              onRefreshAllLanes={handleRefreshAllLanes}
               onActiveEventChange={setActiveEventCode}
               onLoadAuditLogs={handleLoadAuditLogs}
               onNotify={notify}

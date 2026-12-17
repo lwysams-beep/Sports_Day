@@ -173,8 +173,24 @@ export interface LaneResult {
   totalScore: number;
   remarks: string;
   locked: boolean;
+  heatDone?: boolean; // 該組（Heat）是否已點擊「完成記錄」
   updatedBy?: string; // 最後錄入／修改的老師姓名
   updatedAt?: string; // 最後錄入／修改時間 (ISO)
+}
+
+export type ResultRole =
+  | 'COMMAND'
+  | 'OBSERVER'
+  | 'TRACK_START'
+  | 'TRACK_FINISH'
+  | 'LONG_JUMP_M'
+  | 'LONG_JUMP_F'
+  | 'THROW_M'
+  | 'THROW_F';
+
+export interface HandledAnnouncementRecord {
+  handledAt: string;
+  handledBy: string;
 }
 
 export interface AuditLogEntry {
@@ -262,4 +278,5 @@ export interface SportsDatabase {
   serviceTeams: ServiceTeam[];
   archives?: YearlyArchive[]; // 歷屆運動會永久封存檔案
   auditLogs?: AuditLogEntry[]; // 成績錄入與修改審計日誌（保留最近 1000 筆）
+  handledAnnouncements?: Record<string, HandledAnnouncementRecord>; // 司令台已處理公佈消息
 }
