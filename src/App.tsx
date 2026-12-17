@@ -21,7 +21,13 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
-import type { EntryRecord, LaneResult, ResultRole, SportsDatabase } from './types.ts';
+import type {
+  EntryRecord,
+  LaneResult,
+  ResultRole,
+  SportsDatabase,
+  StationPresence,
+} from './types.ts';
 import {
   fetchAuthStatus,
   fetchDbMeta,
@@ -39,6 +45,7 @@ import {
 import { getDefaultTeacherEmail, isFirebaseEnabled } from './firebase/config.ts';
 import { isAdminEmail } from './utils/roleHelpers.ts';
 import {
+  clearStationPresence,
   fetchFirebasePublicMeta,
   loadAllLaneResultsOnce,
   loadArchivesOnce,
@@ -48,6 +55,7 @@ import {
   logoutFirebaseTeacher,
   mutateEntriesFirebase,
   patchEventRowsFirebase,
+  registerStationPresence,
   replaceEventResultsFirebase,
   setHandledAnnouncementFirebase,
   subscribeFirebaseAuth,
@@ -55,6 +63,7 @@ import {
   subscribeHandledAnnouncements,
   subscribeLaneResultsIncremental,
   subscribeSingleEventLanes,
+  subscribeStationPresence,
 } from './firebase/rtdb.ts';
 import { createDemoDatabase } from './data/demoSeed.ts';
 import { DashboardPage, type PageKey } from './pages/DashboardPage.tsx';
@@ -136,6 +145,10 @@ function TeacherApp() {
   const [selectedRole, setSelectedRole] = useState<ResultRole | null>(null);
   const [overviewLiveSync, setOverviewLiveSync] = useState<boolean>(true);
   const [activeEventCode, setActiveEventCode] = useState<string | null>(null);
+  const [stationPresence, setStationPresence] = useState<StationPresence[]>([]);
+  const sessionIdRef = useRef<string>(
+    `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  );
   const [mobileMode, setMobileMode] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('mobile') === '1';
@@ -325,6 +338,63 @@ function TeacherApp() {
     );
     return () => unsub();
   }, [activeEventCode, auth?.authenticated, firebaseMode]);
+
+  // 註冊目前老師在線崗位（讓觀測員即時看到誰在哪個崗位；離開或斷線自動清除）
+  useEffect(() => {
+    const sid = sessionIdRef.current;
+    const inRole = Boolean(selectedRole && (mobileMode || page === 'results' || page === 'marshalling'));
+    if (!firebaseMode) {
+      if (inRole && selectedRole) {
+        setStationPresence([
+          {
+            sessionId: sid,
+            name: operatorName.trim() || '未填姓名',
+            role: selectedRole,
+            eventCode: activeEventCode || undefined,
+            device: mobileMode ? 'mobile' : 'desktop',
+            updatedAt: new Date().toISOString(),
+          },
+        ]);
+      } else {
+        setStationPresence([]);
+      }
+      return;
+    }
+
+    if (!auth?.authenticated || !inRole || !selectedRole) {
+      void clearStationPresence(sid);
+      return;
+    }
+
+    void registerStationPresence({
+      sessionId: sid,
+      name: operatorName.trim() || '未填姓名',
+      role: selectedRole,
+      eventCode: activeEventCode || undefined,
+      device: mobileMode ? 'mobile' : 'desktop',
+      updatedAt: new Date().toISOString(),
+    });
+  }, [activeEventCode, auth?.authenticated, firebaseMode, mobileMode, operatorName, page, selectedRole]);
+
+  // 關閉瀏覽器分頁或登出時清除在線崗位
+  useEffect(() => {
+    if (!firebaseMode) return;
+    const sid = sessionIdRef.current;
+    return () => {
+      void clearStationPresence(sid);
+    };
+  }, [firebaseMode]);
+
+  // 觀測員即時監聽所有崗位目前在線老師名單（~1-2 KB）
+  useEffect(() => {
+    const isObserver = selectedRole === 'OBSERVER' && (mobileMode || page === 'results' || page === 'marshalling');
+    if (!firebaseMode || !auth?.authenticated || !isObserver) return;
+    const unsub = subscribeStationPresence(
+      (list) => setStationPresence(list),
+      (err) => console.error('[Firebase RTDB] 崗位在線人手訂閱錯誤:', err)
+    );
+    return () => unsub();
+  }, [auth?.authenticated, firebaseMode, mobileMode, page, selectedRole]);
 
   // Firebase 模式：司令台與觀測員啟用「單項目增量實時訂閱 (onChildChanged)」
   // 老師改動任何項目時，RTDB 只推送該單一項目（~3-5 KB），1 秒內即時更新且極省流量！
@@ -961,6 +1031,7 @@ function TeacherApp() {
           onChangeOperatorName={updateOperatorName}
           onPatchEventRows={patchEventRows}
           onToggleAnnouncementHandled={handleToggleAnnouncementHandled}
+          stationPresence={stationPresence}
           overviewLiveSync={overviewLiveSync}
           onToggleOverviewLiveSync={() => setOverviewLiveSync((v) => !v)}
           onRefreshAllLanes={handleRefreshAllLanes}

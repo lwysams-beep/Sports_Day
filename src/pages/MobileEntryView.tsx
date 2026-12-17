@@ -19,7 +19,7 @@ import {
   UserX,
   WifiOff,
 } from 'lucide-react';
-import type { LaneResult, ResultRole, SportsDatabase } from '../types.ts';
+import type { LaneResult, ResultRole, SportsDatabase, StationPresence } from '../types.ts';
 import { getBestFieldAttempt, recalculateEventResults } from '../engine/sportsEngine.ts';
 import {
   eventMatchesRole,
@@ -49,6 +49,7 @@ interface MobileEntryViewProps {
     immediate?: boolean
   ) => void;
   onToggleAnnouncementHandled: (key: string, handled: boolean) => void;
+  stationPresence?: StationPresence[];
   overviewLiveSync?: boolean;
   onToggleOverviewLiveSync?: () => void;
   onRefreshAllLanes?: () => void;
@@ -67,6 +68,7 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
   onChangeOperatorName,
   onPatchEventRows,
   onToggleAnnouncementHandled,
+  stationPresence = [],
   overviewLiveSync = true,
   onToggleOverviewLiveSync,
   onRefreshAllLanes,
@@ -460,6 +462,7 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
         ) : selectedRole === 'OBSERVER' ? (
           <ObserverView
             db={db}
+            stationPresence={stationPresence}
             liveSyncEnabled={overviewLiveSync}
             onToggleLiveSync={onToggleOverviewLiveSync}
             onRefreshAll={onRefreshAllLanes}

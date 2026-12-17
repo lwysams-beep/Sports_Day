@@ -9,11 +9,17 @@ import {
   RefreshCw,
   Users,
 } from 'lucide-react';
-import type { LaneResult, ResultRole, SportsDatabase } from '../types.ts';
-import { eventMatchesRole, getScoreCellColorClass, isHeatRollCallDone } from '../utils/roleHelpers.ts';
+import type { LaneResult, ResultRole, SportsDatabase, StationPresence } from '../types.ts';
+import {
+  RESULT_ROLES,
+  eventMatchesRole,
+  getScoreCellColorClass,
+  isHeatRollCallDone,
+} from '../utils/roleHelpers.ts';
 
 interface ObserverViewProps {
   db: SportsDatabase;
+  stationPresence?: StationPresence[];
   liveSyncEnabled?: boolean;
   onToggleLiveSync?: () => void;
   onRefreshAll?: () => void;
@@ -43,6 +49,7 @@ function getCurrentHHMM(): string {
 
 export const ObserverView: React.FC<ObserverViewProps> = ({
   db,
+  stationPresence = [],
   liveSyncEnabled = true,
   onToggleLiveSync,
   onRefreshAll,
@@ -154,8 +161,82 @@ export const ObserverView: React.FC<ObserverViewProps> = ({
 
   const delayedStations = stationReports.filter((s) => s.severity !== 'ok');
 
+  // 依崗位分組目前在線老師名單（顯示簡稱與人數）
+  const presenceByRole = useMemo(() => {
+    const map = new Map<ResultRole, StationPresence[]>();
+    for (const p of stationPresence) {
+      if (!map.has(p.role)) map.set(p.role, []);
+      map.get(p.role)!.push(p);
+    }
+    return map;
+  }, [stationPresence]);
+
   return (
     <div className="space-y-4">
+      {/* 頂部精簡區塊：目前各崗位在線人手（實時） */}
+      <div className="rounded-2xl border border-teal-200 bg-white p-3.5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="relative flex h-2.5 w-2.5 shrink-0">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
+            </span>
+            <span className="text-xs font-extrabold text-slate-900">
+              各崗位目前在線人手（實時）
+            </span>
+          </div>
+          <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold text-teal-800">
+            在線共 {stationPresence.length} 人
+          </span>
+        </div>
+
+        <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {RESULT_ROLES.map((r) => {
+            const members = presenceByRole.get(r.id) || [];
+            const hasPeople = members.length > 0;
+            return (
+              <div
+                key={r.id}
+                className={`rounded-xl border px-2.5 py-2 text-xs ${
+                  hasPeople
+                    ? 'border-emerald-200 bg-emerald-50/50'
+                    : 'border-slate-200 bg-slate-50/70'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="truncate font-extrabold text-slate-800">{r.shortLabel}</span>
+                  <span
+                    className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                      hasPeople
+                        ? 'bg-emerald-200 text-emerald-950'
+                        : 'bg-slate-200 text-slate-500'
+                    }`}
+                  >
+                    {members.length}人
+                  </span>
+                </div>
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {hasPeople ? (
+                    members.map((m) => (
+                      <span
+                        key={m.sessionId}
+                        title={m.eventCode ? `目前項目：${m.eventCode}` : r.label}
+                        className="inline-flex items-center gap-1 rounded-md bg-white px-1.5 py-0.5 text-[11px] font-bold text-slate-900 ring-1 ring-emerald-200"
+                      >
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                        {m.name}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-[11px] text-slate-400">無人值守</span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       {/* 觀測員頂部總覽與時間基準 */}
       <div className="rounded-3xl bg-gradient-to-r from-amber-600 via-teal-700 to-teal-800 p-5 text-white shadow-md">
         <div className="flex flex-wrap items-center justify-between gap-3">

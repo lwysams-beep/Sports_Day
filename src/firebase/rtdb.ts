@@ -3,8 +3,10 @@ import {
   onChildAdded,
   onChildChanged,
   onChildRemoved,
+  onDisconnect,
   onValue,
   ref,
+  remove,
   set,
   update,
   type Unsubscribe,
@@ -22,6 +24,7 @@ import type {
   SchoolConfig,
   SportEvent,
   SportsDatabase,
+  StationPresence,
 } from '../types.ts';
 import type { PublicMeetPayload } from '../api.ts';
 import { recalculateEventResults } from '../engine/sportsEngine.ts';
@@ -1054,6 +1057,58 @@ export function subscribeHandledAnnouncements(
       onData(
         (snap.exists() ? snap.val() : {}) as NonNullable<SportsDatabase['handledAnnouncements']>
       );
+    },
+    (err) => onError?.(err)
+  );
+}
+
+/**
+ * 註冊目前老師所在崗位（利用 Firebase onDisconnect，關閉分頁或斷線會自動清除，僅約 0.2 KB）
+ */
+export async function registerStationPresence(
+  presence: StationPresence
+): Promise<void> {
+  const presRef = ref(
+    getFirebaseDb(),
+    `${PRIVATE_PATH}/presence/${toRtdbKey(presence.sessionId)}`
+  );
+  try {
+    await onDisconnect(presRef).remove();
+  } catch {
+    // ignore onDisconnect setup errors when offline
+  }
+  await set(presRef, stripUndefined(presence));
+}
+
+export async function clearStationPresence(sessionId: string): Promise<void> {
+  if (!sessionId) return;
+  const presRef = ref(getFirebaseDb(), `${PRIVATE_PATH}/presence/${toRtdbKey(sessionId)}`);
+  try {
+    await remove(presRef);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * 觀測員即時監聽各崗位目前在線老師名單（全部在線人手總計僅 ~1-2 KB）
+ */
+export function subscribeStationPresence(
+  onData: (list: StationPresence[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const presRef = ref(getFirebaseDb(), `${PRIVATE_PATH}/presence`);
+  return onValue(
+    presRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onData([]);
+        return;
+      }
+      const list = fromRtdbCollection<StationPresence>(
+        snap.val() as Record<string, StationPresence>
+      );
+      onData(list);
     },
     (err) => onError?.(err)
   );

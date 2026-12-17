@@ -193,6 +193,15 @@ export interface HandledAnnouncementRecord {
   handledBy: string;
 }
 
+export interface StationPresence {
+  sessionId: string;
+  name: string;
+  role: ResultRole;
+  eventCode?: string;
+  device?: 'mobile' | 'desktop';
+  updatedAt: string;
+}
+
 export interface AuditLogEntry {
   id: string;
   timestamp: string;

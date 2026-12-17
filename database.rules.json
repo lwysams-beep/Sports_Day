@@ -47,6 +47,11 @@
           "$annKey": {
             ".write": "auth != null"
           }
+        },
+        "presence": {
+          "$sessionId": {
+            ".write": "auth != null"
+          }
         }
       },
       "backups": {

@@ -19,7 +19,7 @@ import {
   UserX,
   X,
 } from 'lucide-react';
-import type { LaneResult, ResultRole, SportsDatabase } from '../types.ts';
+import type { LaneResult, ResultRole, SportsDatabase, StationPresence } from '../types.ts';
 import { downloadTextFile } from '../api.ts';
 import {
   advanceHeatsToFinal,
@@ -54,6 +54,7 @@ interface ResultsPageProps {
     immediate?: boolean
   ) => void;
   onToggleAnnouncementHandled: (key: string, handled: boolean) => void;
+  stationPresence?: StationPresence[];
   overviewLiveSync?: boolean;
   onToggleOverviewLiveSync?: () => void;
   onRefreshAllLanes?: () => void;
@@ -84,6 +85,7 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
   onSaveEventResults,
   onPatchEventRows,
   onToggleAnnouncementHandled,
+  stationPresence = [],
   overviewLiveSync = true,
   onToggleOverviewLiveSync,
   onRefreshAllLanes,
@@ -525,6 +527,7 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
       {selectedRole === 'OBSERVER' && (
         <ObserverView
           db={db}
+          stationPresence={stationPresence}
           liveSyncEnabled={overviewLiveSync}
           onToggleLiveSync={onToggleOverviewLiveSync}
           onRefreshAll={onRefreshAllLanes}
