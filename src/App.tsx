@@ -1353,6 +1353,10 @@ function TeacherApp() {
               onSaveEventResults={saveSingleEventResults}
               onPatchEventRows={patchEventRows}
               onToggleAnnouncementHandled={handleToggleAnnouncementHandled}
+              stationPresence={stationPresence}
+              presenceError={presenceError}
+              overviewLiveSync={overviewLiveSync}
+              onToggleOverviewLiveSync={() => setOverviewLiveSync((v) => !v)}
               onRefreshAllLanes={handleRefreshAllLanes}
               onActiveEventChange={setActiveEventCode}
               onLoadAuditLogs={handleLoadAuditLogs}
