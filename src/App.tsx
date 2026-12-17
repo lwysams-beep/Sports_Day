@@ -1057,16 +1057,29 @@ function TeacherApp() {
               </div>
               {firebaseMode ? (
                 <div
-                  className={`mt-1 flex items-center gap-1 text-[11px] font-medium ${
-                    firebaseOnline ? 'text-teal-600' : 'text-amber-600'
+                  className={`mt-1 flex items-center gap-1.5 text-[11px] font-bold ${
+                    firebaseOnline ? 'text-emerald-700' : 'text-amber-600'
                   }`}
                 >
-                  <Cloud className="h-3 w-3" />
-                  {firebaseOnline ? 'Firebase 按需同步中' : '離線暫存中（恢復連線自動同步）'}
+                  <span className="relative flex h-2.5 w-2.5 shrink-0">
+                    {firebaseOnline && (
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                    )}
+                    <span
+                      className={`relative inline-flex h-2.5 w-2.5 rounded-full ${
+                        firebaseOnline ? 'bg-emerald-500' : 'bg-amber-500'
+                      }`}
+                    />
+                  </span>
+                  {firebaseOnline ? '即時同步中（雲端已連線）' : '離線暫存中（恢復連線自動同步）'}
                 </div>
               ) : serverInfo?.storageMode === 'postgres' ? (
-                <div className="mt-1 flex items-center gap-1 text-[11px] font-medium text-teal-600">
-                  <Cloud className="h-3 w-3" /> 雲端資料庫安全同步中
+                <div className="mt-1 flex items-center gap-1.5 text-[11px] font-bold text-emerald-700">
+                  <span className="relative flex h-2.5 w-2.5 shrink-0">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                    <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
+                  </span>
+                  即時同步中（雲端資料庫）
                 </div>
               ) : null}
               <div className="mt-2 flex items-center justify-between rounded-lg bg-slate-100 px-2.5 py-1.5 text-[11px]">
@@ -1137,14 +1150,42 @@ function TeacherApp() {
                 <Smartphone className="h-3.5 w-3.5" /> 手機錄入模式
               </button>
             </div>
-            {!sidebarOpen && (
-              <div className="flex items-center gap-2 text-xs text-slate-500">
-                <span className="font-semibold text-teal-700">
-                  {saveState === 'saving' ? '同步中...' : '已安全同步'}
+            <div className="flex items-center gap-2.5 text-xs">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-bold ${
+                  firebaseMode && !firebaseOnline
+                    ? 'bg-amber-100 text-amber-800'
+                    : saveState === 'error'
+                      ? 'bg-red-100 text-red-700'
+                      : 'bg-emerald-100 text-emerald-800'
+                }`}
+              >
+                <span className="relative flex h-2.5 w-2.5">
+                  {(!firebaseMode || firebaseOnline) && saveState !== 'error' && (
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                  )}
+                  <span
+                    className={`relative inline-flex h-2.5 w-2.5 rounded-full ${
+                      firebaseMode && !firebaseOnline
+                        ? 'bg-amber-500'
+                        : saveState === 'error'
+                          ? 'bg-red-500'
+                          : 'bg-emerald-500'
+                    }`}
+                  />
                 </span>
-                <span>· {operatorName || '未填姓名'}</span>
-              </div>
-            )}
+                {firebaseMode && !firebaseOnline
+                  ? '離線暫存中'
+                  : saveState === 'saving'
+                    ? '同步中...'
+                    : saveState === 'error'
+                      ? '待重試'
+                      : '即時同步中'}
+              </span>
+              {!sidebarOpen && (
+                <span className="text-slate-500">· {operatorName || '未填姓名'}</span>
+              )}
+            </div>
           </div>
           {saveState === 'error' && (
             <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-red-400 bg-red-50 px-4 py-3 text-sm text-red-900 shadow-sm">
