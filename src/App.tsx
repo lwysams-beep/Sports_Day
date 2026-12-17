@@ -146,6 +146,8 @@ function TeacherApp() {
   const [overviewLiveSync, setOverviewLiveSync] = useState<boolean>(true);
   const [activeEventCode, setActiveEventCode] = useState<string | null>(null);
   const [stationPresence, setStationPresence] = useState<StationPresence[]>([]);
+  const [presenceError, setPresenceError] = useState<string | null>(null);
+  const presenceRegisteredRef = useRef<boolean>(false);
   const sessionIdRef = useRef<string>(
     `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
   );
@@ -339,7 +341,7 @@ function TeacherApp() {
     return () => unsub();
   }, [activeEventCode, auth?.authenticated, firebaseMode]);
 
-  // 註冊目前老師在線崗位（讓觀測員即時看到誰在哪個崗位；離開或斷線自動清除）
+  // 註冊目前老師在線崗位（監聽 firebaseOnline，連線／重連時自動重新註冊 onDisconnect 與在線名單）
   useEffect(() => {
     const sid = sessionIdRef.current;
     const inRole = Boolean(selectedRole && (mobileMode || page === 'results' || page === 'marshalling'));
@@ -362,10 +364,16 @@ function TeacherApp() {
     }
 
     if (!auth?.authenticated || !inRole || !selectedRole) {
-      void clearStationPresence(sid);
+      if (presenceRegisteredRef.current) {
+        presenceRegisteredRef.current = false;
+        void clearStationPresence(sid);
+      }
       return;
     }
 
+    if (!firebaseOnline) return;
+
+    presenceRegisteredRef.current = true;
     void registerStationPresence({
       sessionId: sid,
       name: operatorName.trim() || '未填姓名',
@@ -373,17 +381,29 @@ function TeacherApp() {
       eventCode: activeEventCode || undefined,
       device: mobileMode ? 'mobile' : 'desktop',
       updatedAt: new Date().toISOString(),
-    });
-  }, [activeEventCode, auth?.authenticated, firebaseMode, mobileMode, operatorName, page, selectedRole]);
-
-  // 關閉瀏覽器分頁或登出時清除在線崗位
-  useEffect(() => {
-    if (!firebaseMode) return;
-    const sid = sessionIdRef.current;
-    return () => {
-      void clearStationPresence(sid);
-    };
-  }, [firebaseMode]);
+    })
+      .then(() => {
+        setPresenceError(null);
+      })
+      .catch((err: unknown) => {
+        const msg = (err as Error)?.message || String(err);
+        console.error('[Firebase RTDB] 寫入在線崗位失敗:', msg);
+        setPresenceError(
+          /permission/i.test(msg)
+            ? '寫入在線人手被 Firebase 規則拒絕，請確認已在 Firebase Console → Rules 發佈最新的 database.rules.json（含 presence 規則）。'
+            : `在線狀態同步失敗：${msg}`
+        );
+      });
+  }, [
+    activeEventCode,
+    auth?.authenticated,
+    firebaseMode,
+    firebaseOnline,
+    mobileMode,
+    operatorName,
+    page,
+    selectedRole,
+  ]);
 
   // 觀測員即時監聽所有崗位目前在線老師名單（~1-2 KB）
   useEffect(() => {
@@ -391,7 +411,10 @@ function TeacherApp() {
     if (!firebaseMode || !auth?.authenticated || !isObserver) return;
     const unsub = subscribeStationPresence(
       (list) => setStationPresence(list),
-      (err) => console.error('[Firebase RTDB] 崗位在線人手訂閱錯誤:', err)
+      (err) => {
+        console.error('[Firebase RTDB] 崗位在線人手訂閱錯誤:', err);
+        setPresenceError(`讀取在線人手失敗：${err.message}`);
+      }
     );
     return () => unsub();
   }, [auth?.authenticated, firebaseMode, mobileMode, page, selectedRole]);
@@ -554,6 +577,10 @@ function TeacherApp() {
 
   const handleLogout = async () => {
     if (firebaseMode) {
+      if (presenceRegisteredRef.current) {
+        presenceRegisteredRef.current = false;
+        await clearStationPresence(sessionIdRef.current);
+      }
       await logoutFirebaseTeacher();
       setDb(null);
       return;
@@ -1032,6 +1059,7 @@ function TeacherApp() {
           onPatchEventRows={patchEventRows}
           onToggleAnnouncementHandled={handleToggleAnnouncementHandled}
           stationPresence={stationPresence}
+          presenceError={presenceError}
           overviewLiveSync={overviewLiveSync}
           onToggleOverviewLiveSync={() => setOverviewLiveSync((v) => !v)}
           onRefreshAllLanes={handleRefreshAllLanes}

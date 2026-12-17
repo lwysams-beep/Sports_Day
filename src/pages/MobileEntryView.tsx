@@ -50,6 +50,7 @@ interface MobileEntryViewProps {
   ) => void;
   onToggleAnnouncementHandled: (key: string, handled: boolean) => void;
   stationPresence?: StationPresence[];
+  presenceError?: string | null;
   overviewLiveSync?: boolean;
   onToggleOverviewLiveSync?: () => void;
   onRefreshAllLanes?: () => void;
@@ -69,6 +70,7 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
   onPatchEventRows,
   onToggleAnnouncementHandled,
   stationPresence = [],
+  presenceError = null,
   overviewLiveSync = true,
   onToggleOverviewLiveSync,
   onRefreshAllLanes,
@@ -463,6 +465,7 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
           <ObserverView
             db={db}
             stationPresence={stationPresence}
+            presenceError={presenceError}
             liveSyncEnabled={overviewLiveSync}
             onToggleLiveSync={onToggleOverviewLiveSync}
             onRefreshAll={onRefreshAllLanes}

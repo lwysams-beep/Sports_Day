@@ -55,6 +55,7 @@ interface ResultsPageProps {
   ) => void;
   onToggleAnnouncementHandled: (key: string, handled: boolean) => void;
   stationPresence?: StationPresence[];
+  presenceError?: string | null;
   overviewLiveSync?: boolean;
   onToggleOverviewLiveSync?: () => void;
   onRefreshAllLanes?: () => void;
@@ -86,6 +87,7 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
   onPatchEventRows,
   onToggleAnnouncementHandled,
   stationPresence = [],
+  presenceError = null,
   overviewLiveSync = true,
   onToggleOverviewLiveSync,
   onRefreshAllLanes,
@@ -528,6 +530,7 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
         <ObserverView
           db={db}
           stationPresence={stationPresence}
+          presenceError={presenceError}
           liveSyncEnabled={overviewLiveSync}
           onToggleLiveSync={onToggleOverviewLiveSync}
           onRefreshAll={onRefreshAllLanes}
