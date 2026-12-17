@@ -821,8 +821,8 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
                       );
                     })}
 
-                    {/* 底部「完成記錄」大按鈕 → 隱藏本組並自動跳轉下一組 */}
-                    {!isEventCompleted && (
+                    {/* 底部「完成記錄」大按鈕 → 隱藏本組並自動跳轉下一組（徑項起點不顯示，避免提前隱藏導致終點無法錄入） */}
+                    {!isEventCompleted && selectedRole !== 'TRACK_START' && (
                       <button
                         type="button"
                         onClick={() => handleCompleteHeatMobile(heatNum, heatRows, !heatDone)}

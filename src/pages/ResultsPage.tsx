@@ -795,7 +795,7 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
                                   </button>
                                 )}
 
-                              {!isEventCompleted && (
+                              {!isEventCompleted && selectedRole !== 'TRACK_START' && (
                                 <button
                                   type="button"
                                   onClick={() => handleToggleHeatDone(heatNum, heatRows, !heatDone)}
