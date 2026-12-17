@@ -137,6 +137,7 @@ function TeacherApp() {
   }, []);
 
   const [db, setDb] = useState<SportsDatabase | null>(null);
+  const hasDb = Boolean(db);
   const dbRef = useRef<SportsDatabase | null>(null);
   useEffect(() => {
     dbRef.current = db;
@@ -300,9 +301,9 @@ function TeacherApp() {
     };
   }, [auth?.authenticated, firebaseMode, refreshServerInfo]);
 
-  // Firebase 模式：單一項目精準即時訂閱（只監聽目前點選的項目，6-7 位老師同時在不同項目輸入時完全 0 互相干擾！）
+  // Firebase 模式：單一項目精準即時訂閱（電腦版與手機版同步監聽目前點選項目）
   useEffect(() => {
-    if (!firebaseMode || !auth?.authenticated || !activeEventCode) return;
+    if (!firebaseMode || !auth?.authenticated || !activeEventCode || !hasDb) return;
     const currentDb = dbRef.current;
     if (!currentDb) return;
     const ev = currentDb.events.find((e) => e.code === activeEventCode);
@@ -339,7 +340,7 @@ function TeacherApp() {
       }
     );
     return () => unsub();
-  }, [activeEventCode, auth?.authenticated, firebaseMode]);
+  }, [activeEventCode, auth?.authenticated, firebaseMode, hasDb]);
 
   // 註冊目前老師在線崗位（監聽 firebaseOnline，連線／重連時自動重新註冊 onDisconnect 與在線名單）
   useEffect(() => {
@@ -419,12 +420,14 @@ function TeacherApp() {
     return () => unsub();
   }, [auth?.authenticated, firebaseMode, mobileMode, page, selectedRole]);
 
-  // Firebase 模式：司令台與觀測員啟用「單項目增量實時訂閱 (onChildChanged)」
-  // 老師改動任何項目時，RTDB 只推送該單一項目（~3-5 KB），1 秒內即時更新且極省流量！
+  // Firebase 模式：電腦版與手機版的「司令台／觀測員／總覽主頁／冠軍總榜」皆啟用單項目增量實時訂閱 (onChildChanged)
+  // 任何裝置一寫入成績，所有電腦版與手機版畫面 1 秒內同步更新，且只傳變動的單一項目（~3-5 KB）！
   useEffect(() => {
     const isOverviewRole = selectedRole === 'COMMAND' || selectedRole === 'OBSERVER';
     const isInResultsContext = mobileMode || page === 'results' || page === 'marshalling';
-    if (!firebaseMode || !auth?.authenticated || !isOverviewRole || !isInResultsContext || !overviewLiveSync) {
+    const isBoardPage = !mobileMode && (page === 'dashboard' || page === 'championships');
+    const shouldLiveSync = (isOverviewRole && isInResultsContext && overviewLiveSync) || isBoardPage;
+    if (!firebaseMode || !auth?.authenticated || !hasDb || !shouldLiveSync) {
       return;
     }
     const currentDb = dbRef.current;
@@ -466,7 +469,7 @@ function TeacherApp() {
       unsubLanes();
       unsubAnn();
     };
-  }, [auth?.authenticated, firebaseMode, mobileMode, overviewLiveSync, page, selectedRole]);
+  }, [auth?.authenticated, firebaseMode, hasDb, mobileMode, overviewLiveSync, page, selectedRole]);
 
   // Firebase 模式：按需載入（切到「歷年檔案」才抓 archives；切到「總覽／冠軍榜」才按需刷新全體成績）
   useEffect(() => {
