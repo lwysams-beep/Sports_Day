@@ -106,6 +106,8 @@ export default function App() {
 }
 
 const OPERATOR_KEY = 'caps_operator_name_v1';
+const DEFAULT_SCHOOL_LOGO_URL =
+  'https://res.cloudinary.com/hjhjdlhk/image/upload/v1797501994/%E6%A0%A1%E5%BE%BD.png';
 
 function TeacherApp() {
   const firebaseMode = isFirebaseEnabled();
@@ -125,6 +127,7 @@ function TeacherApp() {
   const [loginPwd, setLoginPwd] = useState('');
   const [loginError, setLoginError] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
+  const [logoImgError, setLogoImgError] = useState(false);
 
   const updateOperatorName = useCallback((name: string) => {
     const trimmed = name.trim();
@@ -953,6 +956,11 @@ function TeacherApp() {
     []
   );
 
+  const activeLogoUrl = (db?.config?.schoolLogoUrl || '').trim() || DEFAULT_SCHOOL_LOGO_URL;
+  useEffect(() => {
+    setLogoImgError(false);
+  }, [activeLogoUrl]);
+
   if (!auth) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 text-slate-600">
@@ -969,9 +977,20 @@ function TeacherApp() {
           className="w-full max-w-md rounded-3xl border border-white/10 bg-white p-8 shadow-2xl"
         >
           <div className="mb-6 text-center">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-teal-600 text-white shadow-md">
-              <Lock className="h-7 w-7" />
-            </div>
+            {!logoImgError ? (
+              <div className="mx-auto flex h-20 w-20 items-center justify-center overflow-hidden rounded-2xl border border-slate-100 bg-white p-1.5 shadow-md">
+                <img
+                  src={activeLogoUrl}
+                  alt="學校校徽"
+                  onError={() => setLogoImgError(true)}
+                  className="h-full w-full object-contain"
+                />
+              </div>
+            ) : (
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-teal-600 text-white shadow-md">
+                <Lock className="h-7 w-7" />
+              </div>
+            )}
             <div className="mt-4 text-xs font-bold tracking-wider text-teal-700">
               {auth.schoolName || '小學陸運會綜合管理系統'}
             </div>
@@ -1089,9 +1108,20 @@ function TeacherApp() {
             <div className="border-b border-slate-100 p-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-600 text-white shadow-sm">
-                    <Trophy className="h-5 w-5" />
-                  </div>
+                  {!logoImgError ? (
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+                      <img
+                        src={activeLogoUrl}
+                        alt="學校校徽"
+                        onError={() => setLogoImgError(true)}
+                        className="h-full w-full object-contain"
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-600 text-white shadow-sm">
+                      <Trophy className="h-5 w-5" />
+                    </div>
+                  )}
                   <div className="min-w-0">
                     <div className="truncate text-sm font-extrabold text-slate-900">
                       小學陸運會系統

@@ -33,6 +33,7 @@ export interface BookletSettings {
 
 export interface SchoolConfig {
   schoolName: string;
+  schoolLogoUrl?: string; // 學校校徽／Logo 圖片網址（如 Cloudinary）
   meetTitle: string;
   schoolYear: string;
   heatsDate: string;

@@ -375,7 +375,19 @@ export const SetupPage: React.FC<SetupPageProps> = ({
             <input
               value={cfg.venue}
               onChange={(e) => setCfg({ ...cfg, venue: e.target.value })}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-500 focus:outline-none"
+            />
+          </div>
+          <div className="md:col-span-3">
+            <label className="mb-1 block text-xs font-semibold text-slate-600">
+              學校校徽 / Logo 圖片網址（Cloudinary，留空則使用預設校徽）
+            </label>
+            <input
+              type="url"
+              placeholder="https://res.cloudinary.com/..."
+              value={cfg.schoolLogoUrl || ''}
+              onChange={(e) => setCfg({ ...cfg, schoolLogoUrl: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs focus:border-teal-500 focus:outline-none"
             />
           </div>
         </div>
