@@ -185,6 +185,7 @@ function TeacherApp() {
   const auditLogsLoadedRef = useRef(false);
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
+  const [saveErrorDetail, setSaveErrorDetail] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const lastUpdatedAtRef = useRef<string | null>(null);
@@ -721,9 +722,11 @@ function TeacherApp() {
         isSavingRef.current = false;
         if (res.ok) {
           pendingRetryFnRef.current = null;
+          setSaveErrorDetail(null);
           setSaveState('saved');
         } else {
           pendingRetryFnRef.current = doSave;
+          setSaveErrorDetail(res.error || null);
           setSaveState('error');
         }
       };
@@ -1389,9 +1392,22 @@ function TeacherApp() {
           </div>
           {saveState === 'error' && (
             <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-red-400 bg-red-50 px-4 py-3 text-sm text-red-900 shadow-sm">
-              <div className="flex items-center gap-2 font-bold">
-                <AlertTriangle className="h-5 w-5 shrink-0 text-red-600" />
-                網路連線不穩，剛才的變更尚未同步至雲端！請勿關閉頁面，待訊號恢復後按右側按鈕重試。
+              <div className="flex items-start gap-2 font-bold">
+                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
+                <div>
+                  {saveErrorDetail && /permission/i.test(saveErrorDetail) ? (
+                    <>
+                      權限不足（Firebase 拒絕寫入）：目前登入帳號為{' '}
+                      <span className="font-mono underline">{currentUserEmail || '未知'}</span>
+                      ，修改學生名單／系統設定僅限管理員帳號（ckysams@bcklas.edu.hk 或
+                      lwysams@bcklas.edu.hk）操作！
+                    </>
+                  ) : (
+                    <>
+                      同步至雲端失敗！{saveErrorDetail ? `（原因：${saveErrorDetail}）` : '請待訊號恢復後按右側按鈕重試。'}
+                    </>
+                  )}
+                </div>
               </div>
               <button
                 type="button"
@@ -1400,7 +1416,13 @@ function TeacherApp() {
                   if (pendingRetryFnRef.current) {
                     void pendingRetryFnRef.current();
                   } else if (db) {
-                    void saveDatabase(db).then((r) => setSaveState(r.ok ? 'saved' : 'error'));
+                    void saveDatabase(db, {
+                      includeArchives: archivesLoadedRef.current,
+                      includeAuditLogs: auditLogsLoadedRef.current,
+                    }).then((r) => {
+                      setSaveErrorDetail(r.error || null);
+                      setSaveState(r.ok ? 'saved' : 'error');
+                    });
                   }
                 }}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-red-700"

@@ -459,14 +459,20 @@ export async function loadDatabase(): Promise<SportsDatabase | null> {
 export async function saveDatabase(
   db: SportsDatabase,
   options?: { includeArchives?: boolean; includeAuditLogs?: boolean }
-): Promise<{ ok: boolean; viaServer: boolean }> {
-  localStorage.setItem(LOCAL_KEY, JSON.stringify(db));
+): Promise<{ ok: boolean; viaServer: boolean; error?: string }> {
+  try {
+    localStorage.setItem(LOCAL_KEY, JSON.stringify(db));
+  } catch {
+    // ignore localStorage quota errors
+  }
   if (isFirebaseEnabled()) {
     try {
       await writeFullDatabaseFirebase(db, options);
       return { ok: true, viaServer: true };
-    } catch {
-      return { ok: false, viaServer: false };
+    } catch (err) {
+      const msg = (err as Error)?.message || String(err);
+      console.error('[Firebase saveDatabase 失敗]:', err);
+      return { ok: false, viaServer: false, error: msg };
     }
   }
   try {
@@ -475,9 +481,9 @@ export async function saveDatabase(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(db),
     });
-    return { ok: res.ok, viaServer: res.ok };
-  } catch {
-    return { ok: false, viaServer: false };
+    return { ok: res.ok, viaServer: res.ok, error: res.ok ? undefined : `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, viaServer: false, error: (err as Error)?.message || '網路連線失敗' };
   }
 }
 
