@@ -253,13 +253,58 @@ export const AwardsView: React.FC<AwardsViewProps> = ({
     return true;
   });
 
-  // 全場頒獎與賽事完成度統計
-  const totalFinalEvents = db.events.filter(
-    (e) => e.round !== 'HEAT' && (rowsByEvent.get(e.code)?.length || 0) > 0
-  ).length;
+  // 全場頒獎與賽事完成度統計（固定分母：全場所有單項決賽＋班際／總冠軍獎項，並完美相容雨天計時決賽）
+  const totalEventAwards = useMemo(() => {
+    let count = 0;
+    const rainyDecisions = db.rainyPlan?.decisions || {};
+    for (const ev of db.events) {
+      if (ev.round === 'FINAL') {
+        // 每個有對應初賽的決賽（無論走正常決賽或雨天改初賽計時）固定計為 1 個獎項
+        const hasLinkedHeatWithRows = db.events.some(
+          (h) =>
+            h.round === 'HEAT' &&
+            h.linkedFinalCode === ev.code &&
+            (rowsByEvent.get(h.code)?.length || 0) > 0
+        );
+        if (hasLinkedHeatWithRows || (rowsByEvent.get(ev.code)?.length || 0) > 0) {
+          count += 1;
+        }
+      } else if (ev.round === 'DIRECT_FINAL') {
+        if ((rowsByEvent.get(ev.code)?.length || 0) > 0) {
+          count += 1;
+        }
+      } else if (
+        ev.round === 'HEAT' &&
+        !ev.linkedFinalCode &&
+        rainyDecisions[ev.code]?.mode === 'TIMED_FINAL'
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [db.events, db.rainyPlan, rowsByEvent]);
+
+  // 班際／總冠軍預期獎項數（開賽前即可依現有年級班別算出，不隨分數尚未錄入而變 0）
+  const expectedClassGroupAwards = useMemo(() => {
+    const levelSet = new Set<string>();
+    for (const s of db.students) {
+      if ((s.status || 'ACTIVE') !== 'ACTIVE') continue;
+      const lvl = s.clsLvl || (s.className?.match(/^\d/) ? `P${s.className[0]}` : '');
+      if (lvl) levelSet.add(lvl);
+    }
+    let total = levelSet.size; // 各年級班際冠軍
+    if (levelSet.size > 0) total += 1; // 全場班際總冠軍
+    if (db.config.championshipMode !== 'class' && (db.config.houses?.length || 0) > 0) {
+      total += 1; // 社際總冠軍
+    }
+    return Math.max(total, groupAwardCards.length);
+  }, [db.config.championshipMode, db.config.houses, db.students, groupAwardCards.length]);
+
   const totalAwardedEvents = allEventAwardCards.filter((c) => Boolean(awardedMap[c.awardKey])).length;
+  const totalAllAwards = totalEventAwards + expectedClassGroupAwards;
+  const totalAllAwarded = totalAwardedEvents + groupAwardedCount;
   const awardCompletionPct =
-    totalFinalEvents > 0 ? Math.round((totalAwardedEvents / totalFinalEvents) * 100) : 0;
+    totalAllAwards > 0 ? Math.min(100, Math.round((totalAllAwarded / totalAllAwards) * 100)) : 0;
 
   const totalLanes = db.laneResults.length;
   const doneLanes = db.laneResults.filter((r) => r.status !== '').length;
@@ -315,9 +360,12 @@ export const AwardsView: React.FC<AwardsViewProps> = ({
             <div className="mt-0.5 text-2xl font-black text-amber-200">{awardCompletionPct}%</div>
           </div>
           <div className="rounded-2xl bg-white/15 p-3 backdrop-blur-xs">
-            <div className="text-[11px] text-teal-50">已頒獎（項目）</div>
+            <div className="text-[11px] text-teal-50">已頒獎（項目＋班際）</div>
             <div className="mt-0.5 text-2xl font-black text-emerald-200">
-              {totalAwardedEvents} / {totalFinalEvents}
+              {totalAllAwarded} / {totalAllAwards}
+            </div>
+            <div className="mt-0.5 text-[10px] text-teal-100">
+              項目 {totalAwardedEvents}/{totalEventAwards} · 班際 {groupAwardedCount}/{expectedClassGroupAwards}
             </div>
           </div>
           <div className="rounded-2xl bg-white/15 p-3 backdrop-blur-xs">
