@@ -42,6 +42,7 @@ import { AwardsView } from '../components/AwardsView.tsx';
 
 interface ResultsPageProps {
   db: SportsDatabase;
+  isAdmin?: boolean;
   operatorName: string;
   selectedRole: ResultRole | null;
   onSelectRole: (role: ResultRole | null) => void;
@@ -80,6 +81,7 @@ function formatFullTime(iso?: string): string {
 
 export const ResultsPage: React.FC<ResultsPageProps> = ({
   db,
+  isAdmin = false,
   operatorName,
   selectedRole,
   onSelectRole,
@@ -722,7 +724,7 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
                               <ArrowRight className="h-3.5 w-3.5" /> 一鍵晉級決賽
                             </button>
                           )}
-                          {eventRows.some((r) => r.isNewRecord && r.status === 'OK') && (
+                          {isAdmin && eventRows.some((r) => r.isNewRecord && r.status === 'OK') && (
                             <button
                               type="button"
                               onClick={handleUpdateSchoolRecord}

@@ -5,6 +5,7 @@ import { computeStandings } from '../engine/sportsEngine.ts';
 
 interface PrintCenterPageProps {
   db: SportsDatabase;
+  isAdmin?: boolean;
   onUpdateDb: (updater: (prev: SportsDatabase) => SportsDatabase) => void;
   onNotify: (msg: string) => void;
 }
@@ -48,7 +49,12 @@ const DEFAULT_BOOKLET: BookletSettings = {
   compactTwoColumn: false,
 };
 
-export const PrintCenterPage: React.FC<PrintCenterPageProps> = ({ db, onUpdateDb, onNotify }) => {
+export const PrintCenterPage: React.FC<PrintCenterPageProps> = ({
+  db,
+  isAdmin = false,
+  onUpdateDb,
+  onNotify,
+}) => {
   const [report, setReport] = useState<ReportKind>('master_list');
   const [dayBadge, setDayBadge] = useState('決賽日');
   const [hideEmptyEvents, setHideEmptyEvents] = useState(true);
@@ -286,15 +292,17 @@ export const PrintCenterPage: React.FC<PrintCenterPageProps> = ({ db, onUpdateDb
                     />
                   </div>
                 </div>
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={handleSaveBooklet}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
-                  >
-                    <Save className="h-3.5 w-3.5" /> 儲存場刊內容至資料庫
-                  </button>
-                </div>
+                {isAdmin && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleSaveBooklet}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700"
+                    >
+                      <Save className="h-3.5 w-3.5" /> 儲存場刊內容至資料庫
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>

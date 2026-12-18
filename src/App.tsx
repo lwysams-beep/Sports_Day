@@ -1500,6 +1500,7 @@ function TeacherApp() {
           {(page === 'results' || page === 'marshalling') && (
             <ResultsPage
               db={db}
+              isAdmin={isAdmin}
               operatorName={operatorName}
               selectedRole={selectedRole}
               onSelectRole={setSelectedRole}
@@ -1529,7 +1530,7 @@ function TeacherApp() {
             />
           )}
           {page === 'print' && (
-            <PrintCenterPage db={db} onUpdateDb={updateDb} onNotify={notify} />
+            <PrintCenterPage db={db} isAdmin={isAdmin} onUpdateDb={updateDb} onNotify={notify} />
           )}
         </div>
       </main>
