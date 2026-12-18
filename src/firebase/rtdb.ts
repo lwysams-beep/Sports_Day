@@ -729,6 +729,122 @@ export async function loadAuditLogsOnce(): Promise<AuditLogEntry[]> {
     .slice(0, 1000);
 }
 
+/**
+ * 按需讀取最新學生名單（進入「學生資料」頁時自動同步，確保看到其他管理員剛改好的名字）
+ */
+export async function loadStudentsOnce(): Promise<SportsDatabase['students']> {
+  const snap = await get(ref(getFirebaseDb(), `${PRIVATE_PATH}/students`));
+  if (!snap.exists()) return [];
+  return fromRtdbCollection<SportsDatabase['students'][number]>(
+    snap.val() as SportsDatabase['students'] | Record<string, SportsDatabase['students'][number]>
+  ).map((s) => ({
+    ...s,
+    classHistory: s.classHistory
+      ? fromRtdbCollection(s.classHistory as NonNullable<typeof s.classHistory>)
+      : undefined,
+  }));
+}
+
+export type DbSectionKey =
+  | 'config'
+  | 'students'
+  | 'events'
+  | 'entries'
+  | 'programme'
+  | 'laneResults'
+  | 'brokenRecords'
+  | 'serviceTeams'
+  | 'archives'
+  | 'auditLogs'
+  | 'handledAnnouncements'
+  | 'awardedItems';
+
+/**
+ * 細粒度局部寫入（只寫入實際有變動的節點！）：
+ * 例如按「重設成績」只寫 laneResults，改「系統設定」只寫 config，改「學生姓名」只寫 students，
+ * 徹底杜絕其他管理員舊分頁把過時的 students 覆蓋回 Firebase！
+ */
+export async function writePartialDatabaseFirebase(
+  db: SportsDatabase,
+  sections: DbSectionKey[]
+): Promise<{ ok: boolean; updatedAt: string }> {
+  const setKeys = new Set(sections);
+  const nowIso = new Date().toISOString();
+  const publicEnabled = db.config.publicPortalEnabled !== false;
+
+  const updates: Record<string, unknown> = {
+    [`${PRIVATE_PATH}/updatedAt`]: nowIso,
+    [`${PUBLIC_PATH}/updatedAt`]: nowIso,
+    [`${META_PATH}/updatedAt`]: nowIso,
+  };
+
+  if (setKeys.has('config')) {
+    updates[`${PRIVATE_PATH}/config`] = stripUndefined(db.config);
+    updates[`${PUBLIC_PATH}/enabled`] = publicEnabled;
+    updates[`${PUBLIC_PATH}/config`] = buildPublicConfig(db.config);
+    updates[`${META_PATH}/schoolName`] = db.config.schoolName || '小學陸運會綜合管理系統';
+    updates[`${META_PATH}/meetTitle`] = db.config.meetTitle || '';
+    updates[`${META_PATH}/publicPortalEnabled`] = publicEnabled;
+    if (!publicEnabled) {
+      updates[`${PUBLIC_PATH}/programme`] = [];
+      updates[`${PUBLIC_PATH}/events`] = [];
+      updates[`${PUBLIC_PATH}/laneResults`] = {};
+    }
+  }
+  if (setKeys.has('students')) {
+    updates[`${PRIVATE_PATH}/students`] = stripUndefined(db.students || []);
+  }
+  if (setKeys.has('events')) {
+    updates[`${PRIVATE_PATH}/events`] = stripUndefined(db.events || []);
+    if (publicEnabled) {
+      updates[`${PUBLIC_PATH}/events`] = (db.events || []).map(buildPublicEvent);
+    }
+  }
+  if (setKeys.has('entries')) {
+    updates[`${PRIVATE_PATH}/entries`] = buildEntriesMap(db.entries || []);
+  }
+  if (setKeys.has('programme')) {
+    updates[`${PRIVATE_PATH}/programme`] = stripUndefined(db.programme || []);
+    if (publicEnabled) {
+      updates[`${PUBLIC_PATH}/programme`] = stripUndefined(db.programme || []);
+    }
+  }
+  if (setKeys.has('laneResults')) {
+    updates[`${PRIVATE_PATH}/laneResults`] = buildLaneResultsMap(db.laneResults || [], (r) =>
+      stripUndefined(r)
+    );
+    if (publicEnabled) {
+      updates[`${PUBLIC_PATH}/laneResults`] = buildLaneResultsMap(
+        db.laneResults || [],
+        buildPublicLaneResult
+      );
+    }
+  }
+  if (setKeys.has('brokenRecords')) {
+    updates[`${PRIVATE_PATH}/brokenRecords`] = stripUndefined(db.brokenRecords || []);
+  }
+  if (setKeys.has('serviceTeams')) {
+    updates[`${PRIVATE_PATH}/serviceTeams`] = stripUndefined(db.serviceTeams || []);
+  }
+  if (setKeys.has('archives')) {
+    updates[`${PRIVATE_PATH}/archives`] = stripUndefined(db.archives || []);
+  }
+  if (setKeys.has('auditLogs')) {
+    updates[`${PRIVATE_PATH}/auditLogs`] = buildAuditLogsMap(db.auditLogs || []);
+  }
+  if (setKeys.has('handledAnnouncements')) {
+    updates[`${PRIVATE_PATH}/handledAnnouncements`] = stripUndefined(
+      db.handledAnnouncements || {}
+    );
+  }
+  if (setKeys.has('awardedItems')) {
+    updates[`${PRIVATE_PATH}/awardedItems`] = stripUndefined(db.awardedItems || {});
+  }
+
+  await update(ref(getFirebaseDb()), updates);
+  return { ok: true, updatedAt: nowIso };
+}
+
 export async function writeFullDatabaseFirebase(
   db: SportsDatabase,
   options?: { includeArchives?: boolean; includeAuditLogs?: boolean }

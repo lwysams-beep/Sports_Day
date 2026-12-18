@@ -15,6 +15,8 @@ import {
   loadPrivateDatabaseOnce,
   restoreFirebaseBackup,
   writeFullDatabaseFirebase,
+  writePartialDatabaseFirebase,
+  type DbSectionKey,
 } from './firebase/rtdb.ts';
 import {
   mapRowsToCapsEntries,
@@ -458,7 +460,11 @@ export async function loadDatabase(): Promise<SportsDatabase | null> {
 
 export async function saveDatabase(
   db: SportsDatabase,
-  options?: { includeArchives?: boolean; includeAuditLogs?: boolean }
+  options?: {
+    includeArchives?: boolean;
+    includeAuditLogs?: boolean;
+    changedSections?: DbSectionKey[];
+  }
 ): Promise<{ ok: boolean; viaServer: boolean; error?: string }> {
   try {
     localStorage.setItem(LOCAL_KEY, JSON.stringify(db));
@@ -467,7 +473,11 @@ export async function saveDatabase(
   }
   if (isFirebaseEnabled()) {
     try {
-      await writeFullDatabaseFirebase(db, options);
+      if (options?.changedSections && options.changedSections.length > 0) {
+        await writePartialDatabaseFirebase(db, options.changedSections);
+      } else {
+        await writeFullDatabaseFirebase(db, options);
+      }
       return { ok: true, viaServer: true };
     } catch (err) {
       const msg = (err as Error)?.message || String(err);

@@ -51,6 +51,7 @@ import {
   loadArchivesOnce,
   loadAuditLogsOnce,
   loadCoreDatabaseOnce,
+  loadStudentsOnce,
   loginFirebaseTeacher,
   logoutFirebaseTeacher,
   mutateEntriesFirebase,
@@ -67,6 +68,7 @@ import {
   subscribeNewFinalEvents,
   subscribeSingleEventLanes,
   subscribeStationPresence,
+  type DbSectionKey,
 } from './firebase/rtdb.ts';
 import { createDemoDatabase } from './data/demoSeed.ts';
 import { DashboardPage, type PageKey } from './pages/DashboardPage.tsx';
@@ -190,6 +192,7 @@ function TeacherApp() {
   }, []);
   const archivesLoadedRef = useRef(false);
   const auditLogsLoadedRef = useRef(false);
+  const dirtySectionsRef = useRef<Set<DbSectionKey>>(new Set());
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [saveErrorDetail, setSaveErrorDetail] = useState<string | null>(null);
@@ -532,6 +535,13 @@ function TeacherApp() {
       void loadArchivesOnce().then((archives) => {
         setDb((prev) => (prev ? { ...prev, archives } : prev));
       });
+    } else if (page === 'students') {
+      // 進入「學生資料」頁自動拉取最新學生名單，避免看到其他管理員修改前的舊名字
+      void loadStudentsOnce().then((students) => {
+        if (students.length > 0) {
+          setDb((prev) => (prev ? { ...prev, students } : prev));
+        }
+      });
     } else if (page === 'dashboard' || page === 'championships' || page === 'print') {
       void loadAllLaneResultsOnce(cur.events, cur.config).then((laneResults) => {
         setDb((prev) => (prev ? { ...prev, laneResults } : prev));
@@ -716,18 +726,44 @@ function TeacherApp() {
   const updateDb = useCallback((updater: (prev: SportsDatabase) => SportsDatabase) => {
     setDb((prev) => {
       if (!prev) return prev;
-      const next = { ...updater(prev), updatedAt: new Date().toISOString() };
+      const updated = updater(prev);
+      const next = { ...updated, updatedAt: new Date().toISOString() };
+
+      // 精準偵測實際被改動的資料區塊（只寫入有變動的區塊，絕不把舊分頁的 students 覆蓋回雲端！）
+      const checkKeys: DbSectionKey[] = [
+        'config',
+        'students',
+        'events',
+        'entries',
+        'programme',
+        'laneResults',
+        'brokenRecords',
+        'serviceTeams',
+        'archives',
+        'auditLogs',
+        'handledAnnouncements',
+        'awardedItems',
+      ];
+      for (const k of checkKeys) {
+        if (updated[k] !== prev[k]) {
+          dirtySectionsRef.current.add(k);
+        }
+      }
+
       lastUpdatedAtRef.current = next.updatedAt;
       setSaveState('saving');
       isSavingRef.current = true;
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       const doSave = async () => {
+        const changedSections = [...dirtySectionsRef.current];
         const res = await saveDatabase(next, {
           includeArchives: archivesLoadedRef.current,
           includeAuditLogs: auditLogsLoadedRef.current,
+          changedSections: changedSections.length > 0 ? changedSections : undefined,
         });
         isSavingRef.current = false;
         if (res.ok) {
+          dirtySectionsRef.current.clear();
           pendingRetryFnRef.current = null;
           setSaveErrorDetail(null);
           setSaveState('saved');
