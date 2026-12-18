@@ -107,7 +107,7 @@ export default function App() {
 
 const OPERATOR_KEY = 'caps_operator_name_v1';
 const DEFAULT_SCHOOL_LOGO_URL =
-  'https://res.cloudinary.com/hjhjdlhk/image/upload/v1797501994/%E6%A0%A1%E5%BE%BD.png';
+  'https://res.cloudinary.com/hjhjdlhk/image/upload/f_auto/q_auto/%E6%A0%A1%E5%BE%BDfsmall.png';
 
 function TeacherApp() {
   const firebaseMode = isFirebaseEnabled();
