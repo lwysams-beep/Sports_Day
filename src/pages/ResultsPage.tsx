@@ -400,6 +400,7 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
       return;
     }
     onSaveEventResults(finalEv.code, qualifiers);
+    window.alert(`✅ ${finalEv.code} 已確定！\n\n已將前 ${qualifiers.length} 名選手晉級至「${finalEv.name}」，起點與終點老師將同步收到「(已入決賽名單)」提示。`);
     onNotify(`已成功產生「${finalEv.name}」${qualifiers.length} 名決賽名單！`);
   };
 
@@ -566,6 +567,11 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
                     const completed = rows.some((r) => r.locked);
                     const prg = progOrderMap.get(ev.code);
                     const active = ev.code === selectedCode;
+                    const isTrackRole =
+                      selectedRole === 'TRACK_START' || selectedRole === 'TRACK_FINISH';
+                    const hasFinalListReady =
+                      isTrackRole && ev.round === 'FINAL' && total > 0 && !completed;
+                    const roundTag = ev.round === 'HEAT' ? '(初)' : '(決)';
 
                     return (
                       <button
@@ -573,20 +579,41 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
                         type="button"
                         onClick={() => setSelectedCode(ev.code)}
                         className={`flex w-full flex-col rounded-xl border p-2.5 text-left transition ${
-                          active
-                            ? 'border-teal-500 bg-teal-50/70 ring-1 ring-teal-400'
-                            : 'border-slate-200 bg-white hover:border-teal-300 hover:bg-slate-50'
+                          hasFinalListReady
+                            ? active
+                              ? 'purple-pulse-card bg-purple-50/80'
+                              : 'purple-pulse-card bg-white hover:bg-purple-50/40'
+                            : active
+                              ? 'border-teal-500 bg-teal-50/70 ring-1 ring-teal-400'
+                              : 'border-slate-200 bg-white hover:border-teal-300 hover:bg-slate-50'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="font-mono text-[11px] font-bold text-teal-700">
-                            {prg ? `#${prg.eventNum} ${prg.time}` : ev.code}
-                          </span>
-                          {completed && (
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <div className="flex items-center gap-1">
+                            <span className="font-mono text-[11px] font-bold text-teal-700">
+                              {prg ? `#${prg.eventNum} ${prg.time}` : ev.code}
+                            </span>
+                            {isTrackRole && (
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold ${
+                                  ev.round === 'HEAT'
+                                    ? 'bg-sky-100 text-sky-800'
+                                    : 'bg-purple-100 text-purple-800'
+                                }`}
+                              >
+                                {roundTag}
+                              </span>
+                            )}
+                          </div>
+                          {completed ? (
                             <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
                               已完成賽事
                             </span>
-                          )}
+                          ) : hasFinalListReady ? (
+                            <span className="rounded bg-purple-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                              (已入決賽名單)
+                            </span>
+                          ) : null}
                         </div>
                         <div className="mt-0.5 truncate text-sm font-bold text-slate-900">
                           {ev.name}

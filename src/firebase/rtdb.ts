@@ -1113,3 +1113,36 @@ export function subscribeStationPresence(
     (err) => onError?.(err)
   );
 }
+
+/**
+ * 專供徑項起點／終點即時接收「新晉級決賽名單」通知：
+ * 只監聽 laneResults 的 onChildAdded，當賽程編道剛產生新決賽名單時立即同步，
+ * 讓項目列表即時亮起「紫色脈衝邊框 + (已入決賽名單)」，且對進行中的初賽 0 多餘流量！
+ */
+export function subscribeNewFinalEvents(
+  events: SportEvent[],
+  config: SchoolConfig,
+  onFinalEventRows: (eventCode: string, rows: LaneResult[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const finalEventMap = new Map(
+    events.filter((e) => e.round === 'FINAL').map((e) => [toRtdbKey(e.code), e])
+  );
+  if (finalEventMap.size === 0) return () => {};
+
+  const lanesRef = ref(getFirebaseDb(), `${PRIVATE_PATH}/laneResults`);
+  return onChildAdded(
+    lanesRef,
+    (snap) => {
+      if (!snap.key) return;
+      const ev = finalEventMap.get(snap.key);
+      if (!ev) return;
+      const rawRows = fromRtdbCollection<LaneResult>(
+        snap.val() as Record<string, LaneResult> | LaneResult[]
+      );
+      if (rawRows.length === 0) return;
+      onFinalEventRows(ev.code, recalculateEventResults(ev, rawRows, config));
+    },
+    (err) => onError?.(err)
+  );
+}

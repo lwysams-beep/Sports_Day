@@ -500,12 +500,22 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
                 const prg = progMap.get(ev.code);
                 const curCount = selectedRole === 'TRACK_START' ? stat.rollDone : stat.done;
                 const pct = stat.total > 0 ? Math.round((curCount / stat.total) * 100) : 0;
+                const isTrackRole =
+                  selectedRole === 'TRACK_START' || selectedRole === 'TRACK_FINISH';
+                const hasFinalListReady =
+                  isTrackRole && ev.round === 'FINAL' && stat.total > 0 && !stat.completed;
+                const roundTag = ev.round === 'HEAT' ? '(初)' : '(決)';
+
                 return (
                   <button
                     key={ev.code}
                     type="button"
                     onClick={() => setSelectedCode(ev.code)}
-                    className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left shadow-xs active:scale-[0.99] active:border-teal-500"
+                    className={`flex w-full items-center justify-between gap-3 rounded-2xl border bg-white p-3.5 text-left shadow-xs active:scale-[0.99] ${
+                      hasFinalListReady
+                        ? 'purple-pulse-card bg-purple-50/30'
+                        : 'border-slate-200 active:border-teal-500'
+                    }`}
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -514,11 +524,26 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
                             #{prg.eventNum} {prg.time}
                           </span>
                         )}
-                        {stat.completed && (
+                        {isTrackRole && (
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 text-[11px] font-extrabold ${
+                              ev.round === 'HEAT'
+                                ? 'bg-sky-100 text-sky-800'
+                                : 'bg-purple-100 text-purple-800'
+                            }`}
+                          >
+                            {roundTag}
+                          </span>
+                        )}
+                        {stat.completed ? (
                           <span className="inline-flex items-center gap-0.5 rounded-md bg-emerald-100 px-1.5 py-0.5 text-[11px] font-bold text-emerald-800">
                             <Lock className="h-3 w-3" /> 已完成賽事
                           </span>
-                        )}
+                        ) : hasFinalListReady ? (
+                          <span className="rounded-md bg-purple-600 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                            (已入決賽名單)
+                          </span>
+                        ) : null}
                       </div>
                       <div className="mt-1 truncate text-base font-extrabold text-slate-900">
                         {ev.name}

@@ -6,6 +6,23 @@
   }
 }
 
+@keyframes purple-pulse-border {
+  0%, 100% {
+    border-color: #9333ea;
+    box-shadow: 0 0 0 0 rgba(147, 51, 234, 0.55);
+  }
+  50% {
+    border-color: #c084fc;
+    box-shadow: 0 0 0 5px rgba(147, 51, 234, 0.16);
+  }
+}
+
+.purple-pulse-card {
+  border-width: 2px !important;
+  border-color: #9333ea !important;
+  animation: purple-pulse-border 1.6s ease-in-out infinite;
+}
+
 @media print {
   @page {
     size: A4 portrait;

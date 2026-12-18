@@ -6,12 +6,15 @@ import {
   ArrowUp,
   CheckCircle2,
   Layers,
+  Pencil,
   Plus,
   Shuffle,
   Trash2,
   Upload,
+  UserPlus,
+  X,
 } from 'lucide-react';
-import type { ProgrammeItem, SportsDatabase } from '../types.ts';
+import type { LaneResult, ProgrammeItem, SportsDatabase } from '../types.ts';
 import { importLanesFile } from '../api.ts';
 import {
   advanceHeatsToFinal,
@@ -33,6 +36,21 @@ export const ProgrammePage: React.FC<ProgrammePageProps> = ({ db, onUpdateDb, on
   const [newCode, setNewCode] = useState(db.events[0]?.code || '');
   const [conflictBuffer, setConflictBuffer] = useState(10);
   const [showConflicts, setShowConflicts] = useState(false);
+
+  // 晉級至決賽後的「已確定」Pop-up 視窗狀態
+  const [promotedPopup, setPromotedPopup] = useState<{
+    finalCode: string;
+    finalName: string;
+    rows: LaneResult[];
+  } | null>(null);
+
+  // 決賽「手動更改」編輯視窗狀態
+  const [manualEditModal, setManualEditModal] = useState<{
+    eventCode: string;
+    eventName: string;
+    rows: LaneResult[];
+  } | null>(null);
+  const [addStudentId, setAddStudentId] = useState('');
 
   const conflicts = useMemo(
     () => detectScheduleConflicts(db, conflictBuffer),
@@ -137,7 +155,77 @@ export const ProgrammePage: React.FC<ProgrammePageProps> = ({ db, onUpdateDb, on
       laneResults: [...prev.laneResults.filter((r) => r.eventCode !== finalEv.code), ...finalRows],
     }));
     setSelectedEventCode(finalEv.code);
+    setPromotedPopup({
+      finalCode: finalEv.code,
+      finalName: finalEv.name,
+      rows: finalRows,
+    });
     onNotify(`已取前 ${finalRows.length} 名自動晉級「${finalEv.name}」並按線道規則編位！`);
+  };
+
+  // 開啟決賽名單「手動更改」視窗
+  const openManualEditFinal = (code: string, rowsOverride?: LaneResult[]) => {
+    const ev = eventMap.get(code);
+    if (!ev) return;
+    const baseRows = (rowsOverride || db.laneResults.filter((r) => r.eventCode === code))
+      .map((r) => ({ ...r }))
+      .sort((a, b) => a.laneNo - b.laneNo);
+    setAddStudentId('');
+    setManualEditModal({
+      eventCode: ev.code,
+      eventName: ev.name,
+      rows: baseRows,
+    });
+  };
+
+  const handleSaveManualEditFinal = () => {
+    if (!manualEditModal) return;
+    const sorted = [...manualEditModal.rows].sort((a, b) => a.laneNo - b.laneNo);
+    onUpdateDb((prev) => ({
+      ...prev,
+      laneResults: [
+        ...prev.laneResults.filter((r) => r.eventCode !== manualEditModal.eventCode),
+        ...sorted,
+      ],
+    }));
+    setManualEditModal(null);
+    onNotify(`已手動更新「${manualEditModal.eventCode}」決賽名單（共 ${sorted.length} 人）！`);
+  };
+
+  const handleAddStudentToManualFinal = () => {
+    if (!manualEditModal || !addStudentId) return;
+    const stu = db.students.find((s) => s.id === addStudentId);
+    if (!stu) return;
+    const usedLanes = new Set(manualEditModal.rows.map((r) => r.laneNo));
+    let nextLane = 1;
+    while (usedLanes.has(nextLane) && nextLane <= 12) nextLane++;
+    const newRow: LaneResult = {
+      id: `${manualEditModal.eventCode}_H1_L${nextLane}_${stu.id}_${Date.now()}`,
+      eventCode: manualEditModal.eventCode,
+      heatNum: 1,
+      laneNo: nextLane,
+      studentId: stu.id,
+      className: stu.className,
+      classNo: stu.classNo,
+      cname: stu.cname,
+      ename: stu.ename,
+      athleteNo: stu.athleteNo,
+      sex: stu.sex,
+      house: stu.house,
+      grade: stu.grade,
+      record: '',
+      status: '',
+      posScore: 0,
+      recScore: 0,
+      stdScore: 0,
+      partScore: 0,
+      absScore: 0,
+      totalScore: 0,
+      remarks: '手動加入決賽',
+      locked: false,
+    };
+    setManualEditModal((prev) => (prev ? { ...prev, rows: [...prev.rows, newRow] } : prev));
+    setAddStudentId('');
   };
 
   const handleAddProgramme = () => {
@@ -515,13 +603,33 @@ export const ProgrammePage: React.FC<ProgrammePageProps> = ({ db, onUpdateDb, on
                       <Shuffle className="h-4 w-4" /> 隨機抽籤線道
                     </button>
                   )}
-                  {selectedEvent.round === 'HEAT' && selectedEvent.linkedFinalCode && (
+                  {selectedEvent.round === 'FINAL' && selectedLanes.length > 0 && (
                     <button
-                      onClick={() => handleAdvanceToFinal(selectedEvent.code)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                      type="button"
+                      onClick={() => openManualEditFinal(selectedEvent.code)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-purple-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-purple-700"
                     >
-                      晉級至 {selectedEvent.linkedFinalCode} <ArrowRight className="h-4 w-4" />
+                      <Pencil className="h-3.5 w-3.5" /> 手動更改
                     </button>
+                  )}
+                  {selectedEvent.round === 'HEAT' && selectedEvent.linkedFinalCode && (
+                    <>
+                      <button
+                        onClick={() => handleAdvanceToFinal(selectedEvent.code)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                      >
+                        晉級至 {selectedEvent.linkedFinalCode} <ArrowRight className="h-4 w-4" />
+                      </button>
+                      {db.laneResults.some((r) => r.eventCode === selectedEvent.linkedFinalCode) && (
+                        <button
+                          type="button"
+                          onClick={() => openManualEditFinal(selectedEvent.linkedFinalCode!)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-purple-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-purple-700"
+                        >
+                          <Pencil className="h-3.5 w-3.5" /> 手動更改 {selectedEvent.linkedFinalCode}
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -669,6 +777,268 @@ export const ProgrammePage: React.FC<ProgrammePageProps> = ({ db, onUpdateDb, on
           )}
         </div>
       </div>
+
+      {/* 晉級至決賽「已確定」Pop-up 視窗 */}
+      {promotedPopup && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]"
+          onClick={() => setPromotedPopup(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl border-2 border-purple-400 bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-purple-100 text-purple-700">
+                  <CheckCircle2 className="h-6 w-6" />
+                </span>
+                <div>
+                  <div className="text-xs font-bold text-purple-700">決賽晉級完成</div>
+                  <h3 className="text-xl font-extrabold text-slate-900">
+                    {promotedPopup.finalCode} 已確定
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPromotedPopup(null)}
+                className="rounded-full bg-slate-100 p-1.5 text-slate-500 hover:bg-slate-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="mt-3 text-xs leading-relaxed text-slate-600">
+              已將前 <strong>{promotedPopup.rows.length}</strong> 名選手寫入「{promotedPopup.finalName}」並完成線道編排。起點與終點老師將立即收到「<strong>(已入決賽名單)</strong>」紫色脈衝提示！
+            </p>
+
+            <div className="mt-3 max-h-56 space-y-1 overflow-y-auto rounded-2xl bg-slate-50 p-2.5 text-xs">
+              {promotedPopup.rows.map((r) => (
+                <div
+                  key={r.id}
+                  className="flex items-center justify-between rounded-xl bg-white px-3 py-1.5 shadow-2xs"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-md bg-purple-600 px-2 py-0.5 font-mono text-[11px] font-bold text-white">
+                      第 {r.laneNo} 道
+                    </span>
+                    <span className="font-bold text-slate-900">
+                      {r.className}
+                      {r.classNo ? `(${r.classNo})` : ''} {r.cname}
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-slate-500">{r.remarks}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = promotedPopup;
+                  setPromotedPopup(null);
+                  openManualEditFinal(target.finalCode, target.rows);
+                }}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border-2 border-purple-300 bg-purple-50 py-2.5 text-sm font-bold text-purple-800 hover:bg-purple-100"
+              >
+                <Pencil className="h-4 w-4" /> 手動更改
+              </button>
+              <button
+                type="button"
+                onClick={() => setPromotedPopup(null)}
+                className="flex-1 rounded-xl bg-teal-600 py-2.5 text-sm font-extrabold text-white hover:bg-teal-700"
+              >
+                確定
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 決賽名單「手動更改」編輯視窗 */}
+      {manualEditModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]"
+          onClick={() => setManualEditModal(null)}
+        >
+          <div
+            className="flex max-h-[88vh] w-full max-w-2xl flex-col rounded-3xl bg-white p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <div className="text-xs font-bold text-purple-700">手動更改決賽名單與線道</div>
+                <h3 className="text-lg font-extrabold text-slate-900">
+                  {manualEditModal.eventCode} — {manualEditModal.eventName}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setManualEditModal(null)}
+                className="rounded-full bg-slate-100 p-1.5 text-slate-500 hover:bg-slate-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* 補加／遞補學生列 */}
+            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl bg-purple-50/70 p-3">
+              <select
+                value={addStudentId}
+                onChange={(e) => setAddStudentId(e.target.value)}
+                className="flex-1 rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs focus:border-purple-500 focus:outline-none"
+              >
+                <option value="">-- 選擇要手動加入／遞補的學生 --</option>
+                {db.students
+                  .filter((s) => !manualEditModal.rows.some((r) => r.studentId === s.id))
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.className}({s.classNo}) {s.cname} [{s.grade}組/{s.sex}]
+                    </option>
+                  ))}
+              </select>
+              <button
+                type="button"
+                disabled={!addStudentId}
+                onClick={handleAddStudentToManualFinal}
+                className="inline-flex items-center gap-1 rounded-xl bg-purple-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-purple-700 disabled:opacity-40"
+              >
+                <UserPlus className="h-3.5 w-3.5" /> 加入名單
+              </button>
+            </div>
+
+            {/* 決賽選手清單 */}
+            <div className="mt-3 flex-1 space-y-2 overflow-y-auto pr-1">
+              {manualEditModal.rows.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">
+                  目前決賽名單為空，請從上方加入學生。
+                </div>
+              ) : (
+                manualEditModal.rows.map((r, idx) => (
+                  <div
+                    key={r.id}
+                    className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/60 p-2.5 text-xs"
+                  >
+                    <label className="flex items-center gap-1 font-bold text-purple-800">
+                      線道
+                      <input
+                        type="number"
+                        min={1}
+                        max={12}
+                        value={r.laneNo}
+                        onChange={(e) => {
+                          const laneNo = Math.max(1, Number(e.target.value) || 1);
+                          setManualEditModal((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  rows: prev.rows.map((item, i) =>
+                                    i === idx ? { ...item, laneNo } : item
+                                  ),
+                                }
+                              : prev
+                          );
+                        }}
+                        className="w-14 rounded-lg border border-purple-300 bg-white px-2 py-1 text-center font-mono font-bold text-purple-900"
+                      />
+                    </label>
+                    <input
+                      type="text"
+                      value={r.className}
+                      onChange={(e) => {
+                        const className = e.target.value.toUpperCase();
+                        setManualEditModal((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                rows: prev.rows.map((item, i) =>
+                                  i === idx ? { ...item, className } : item
+                                ),
+                              }
+                            : prev
+                        );
+                      }}
+                      placeholder="班別"
+                      className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 font-semibold"
+                    />
+                    <input
+                      type="text"
+                      value={r.cname}
+                      onChange={(e) => {
+                        const cname = e.target.value;
+                        setManualEditModal((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                rows: prev.rows.map((item, i) =>
+                                  i === idx ? { ...item, cname } : item
+                                ),
+                              }
+                            : prev
+                        );
+                      }}
+                      placeholder="姓名"
+                      className="min-w-[90px] flex-1 rounded-lg border border-slate-300 bg-white px-2 py-1 font-bold"
+                    />
+                    <input
+                      type="text"
+                      value={r.remarks || ''}
+                      onChange={(e) => {
+                        const remarks = e.target.value;
+                        setManualEditModal((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                rows: prev.rows.map((item, i) =>
+                                  i === idx ? { ...item, remarks } : item
+                                ),
+                              }
+                            : prev
+                        );
+                      }}
+                      placeholder="備註"
+                      className="w-32 rounded-lg border border-slate-200 bg-white px-2 py-1 text-slate-600"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setManualEditModal((prev) =>
+                          prev
+                            ? { ...prev, rows: prev.rows.filter((_, i) => i !== idx) }
+                            : prev
+                        )
+                      }
+                      className="rounded-lg bg-red-50 p-1.5 text-red-600 hover:bg-red-100"
+                      title="從決賽名單移除"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                onClick={() => setManualEditModal(null)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveManualEditFinal}
+                className="rounded-xl bg-teal-600 px-5 py-2 text-xs font-extrabold text-white hover:bg-teal-700"
+              >
+                儲存手動更改
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

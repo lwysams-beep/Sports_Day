@@ -62,6 +62,7 @@ import {
   subscribeFirebaseConnection,
   subscribeHandledAnnouncements,
   subscribeLaneResultsIncremental,
+  subscribeNewFinalEvents,
   subscribeSingleEventLanes,
   subscribeStationPresence,
 } from './firebase/rtdb.ts';
@@ -303,6 +304,32 @@ function TeacherApp() {
       active = false;
     };
   }, [auth?.authenticated, firebaseMode, refreshServerInfo]);
+
+  // Firebase 模式：徑項起點／終點即時接收「新晉級決賽名單」，項目欄立刻亮起紫色脈衝邊框與 (已入決賽名單)
+  useEffect(() => {
+    const isTrackRole = selectedRole === 'TRACK_START' || selectedRole === 'TRACK_FINISH';
+    const isInResultsContext = mobileMode || page === 'results' || page === 'marshalling';
+    if (!firebaseMode || !auth?.authenticated || !hasDb || !isTrackRole || !isInResultsContext) {
+      return;
+    }
+    const currentDb = dbRef.current;
+    if (!currentDb) return;
+    const unsub = subscribeNewFinalEvents(
+      currentDb.events,
+      currentDb.config,
+      (finalCode, rows) => {
+        setDb((cur) => {
+          if (!cur) return cur;
+          return {
+            ...cur,
+            laneResults: [...cur.laneResults.filter((r) => r.eventCode !== finalCode), ...rows],
+          };
+        });
+      },
+      (err) => console.error('[Firebase RTDB] 新決賽名單訂閱錯誤:', err)
+    );
+    return () => unsub();
+  }, [auth?.authenticated, firebaseMode, hasDb, mobileMode, page, selectedRole]);
 
   // Firebase 模式：單一項目精準即時訂閱（電腦版與手機版同步監聽目前點選項目）
   useEffect(() => {
