@@ -96,6 +96,13 @@ const NAV_ITEMS: Array<{ key: PageKey; label: string; icon: React.ElementType }>
   { key: 'print', label: '場刊／列印中心', icon: Printer },
 ];
 
+const TEACHER_ALLOWED_PAGES: ReadonlySet<PageKey> = new Set<PageKey>([
+  'dashboard',
+  'results',
+  'championships',
+  'print',
+]);
+
 export default function App() {
   // 若網址帶有 ?public=1，直接進入家長看台免登入唯讀查詢頁
   const isPublicMode =
@@ -1026,6 +1033,28 @@ function TeacherApp() {
     []
   );
 
+  const visibleNavItems = isAdmin
+    ? NAV_ITEMS
+    : NAV_ITEMS.filter((item) => TEACHER_ALLOWED_PAGES.has(item.key));
+
+  const safeSetPage = useCallback(
+    (nextPage: PageKey) => {
+      if (!isAdmin && !TEACHER_ALLOWED_PAGES.has(nextPage)) {
+        notify('此頁面僅限管理員帳號存取');
+        return;
+      }
+      setPage(nextPage);
+    },
+    [isAdmin, notify]
+  );
+
+  // 若非管理員目前停留在受限頁面，自動導回總覽主頁
+  useEffect(() => {
+    if (!isAdmin && !TEACHER_ALLOWED_PAGES.has(page)) {
+      setPage('dashboard');
+    }
+  }, [isAdmin, page]);
+
   const activeLogoUrl = (db?.config?.schoolLogoUrl || '').trim() || DEFAULT_SCHOOL_LOGO_URL;
   useEffect(() => {
     setLogoImgError(false);
@@ -1158,6 +1187,7 @@ function TeacherApp() {
           onRefreshAllLanes={handleRefreshAllLanes}
           onActiveEventChange={setActiveEventCode}
           onExitMobileMode={() => setMobileMode(false)}
+          onLogout={auth.authRequired ? handleLogout : undefined}
           onNotify={notify}
         />
         {toast && (
@@ -1221,13 +1251,13 @@ function TeacherApp() {
             </div>
 
             <nav className="flex gap-1 overflow-x-auto p-3 md:flex-1 md:flex-col md:overflow-visible">
-              {NAV_ITEMS.map((item) => {
+              {visibleNavItems.map((item) => {
                 const Icon = item.icon;
                 const active = page === item.key;
                 return (
                   <button
                     key={item.key}
-                    onClick={() => setPage(item.key)}
+                    onClick={() => safeSetPage(item.key)}
                     className={`flex shrink-0 items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
                       active
                         ? 'bg-teal-600 text-white shadow-sm'
@@ -1432,7 +1462,7 @@ function TeacherApp() {
             </div>
           )}
           {page === 'dashboard' && (
-            <DashboardPage db={db} serverInfo={serverInfo} onNavigate={setPage} />
+            <DashboardPage db={db} serverInfo={serverInfo} onNavigate={safeSetPage} />
           )}
           {page === 'setup' && (
             <SetupPage

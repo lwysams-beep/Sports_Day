@@ -11,6 +11,7 @@ import {
   EyeOff,
   Flame,
   Lock,
+  LogOut,
   Monitor,
   RefreshCw,
   Search,
@@ -58,6 +59,7 @@ interface MobileEntryViewProps {
   onRefreshAllLanes?: () => void;
   onActiveEventChange: (eventCode: string | null) => void;
   onExitMobileMode: () => void;
+  onLogout?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -79,6 +81,7 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
   onRefreshAllLanes,
   onActiveEventChange,
   onExitMobileMode,
+  onLogout,
   onNotify,
 }) => {
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
@@ -421,6 +424,16 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
             >
               <Monitor className="h-3.5 w-3.5" /> 電腦版
             </button>
+            {onLogout && (
+              <button
+                type="button"
+                onClick={onLogout}
+                title="登出系統"
+                className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2 py-1.5 text-xs font-bold text-white active:bg-white/25"
+              >
+                <LogOut className="h-3.5 w-3.5" /> 登出
+              </button>
+            )}
           </div>
         </div>
 
