@@ -48,6 +48,25 @@ function getCurrentHHMM(): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+function getCurrentYYYYMMDD(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function parseDateTimeMs(dateStr: string | undefined, timeStr: string | undefined): number | null {
+  const ds = String(dateStr || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ds)) return null;
+  const mins = parseHHMM(timeStr || '');
+  if (mins === null) return null;
+  const [y, m, d] = ds.split('-').map(Number);
+  const hh = Math.floor(mins / 60);
+  const mm = mins % 60;
+  return new Date(y, m - 1, d, hh, mm, 0, 0).getTime();
+}
+
 export const ObserverView: React.FC<ObserverViewProps> = ({
   db,
   stationPresence = [],
@@ -56,18 +75,33 @@ export const ObserverView: React.FC<ObserverViewProps> = ({
   onToggleLiveSync,
   onRefreshAll,
 }) => {
+  const [liveDate, setLiveDate] = useState<string>(getCurrentYYYYMMDD);
   const [liveTime, setLiveTime] = useState<string>(getCurrentHHMM);
+  const [simulatedDate, setSimulatedDate] = useState<string>('');
   const [simulatedTime, setSimulatedTime] = useState<string>('');
   const [expandedStation, setExpandedStation] = useState<ResultRole | null>(null);
   const [inspectEventCode, setInspectEventCode] = useState<string | null>(null);
 
   useEffect(() => {
-    const t = window.setInterval(() => setLiveTime(getCurrentHHMM()), 30000);
+    const t = window.setInterval(() => {
+      setLiveDate(getCurrentYYYYMMDD());
+      setLiveTime(getCurrentHHMM());
+    }, 30000);
     return () => window.clearInterval(t);
   }, []);
 
+  const effectiveDate = simulatedDate.trim() || liveDate;
   const effectiveTime = simulatedTime.trim() || liveTime;
-  const nowMins = parseHHMM(effectiveTime) ?? 9 * 60;
+  const nowDateTimeMs = parseDateTimeMs(effectiveDate, effectiveTime);
+  const heatsDate = (db.config.heatsDate || '').trim();
+  const finalsDate = (db.config.finalsDate || heatsDate).trim();
+  const earliestMeetDate =
+    heatsDate && finalsDate
+      ? heatsDate <= finalsDate
+        ? heatsDate
+        : finalsDate
+      : heatsDate || finalsDate;
+  const isBeforeMeetDay = Boolean(earliestMeetDate && effectiveDate < earliestMeetDate);
 
   const progMap = useMemo(
     () => new Map(db.programme.map((p) => [p.eventCode, p])),
@@ -91,6 +125,11 @@ export const ObserverView: React.FC<ObserverViewProps> = ({
         .map((ev) => {
           const prg = progMap.get(ev.code);
           const schedMins = prg ? parseHHMM(prg.time) : null;
+          const eventDate =
+            prg?.day === 'FINAL_DAY'
+              ? finalsDate || heatsDate
+              : heatsDate || finalsDate;
+          const schedMs = prg ? parseDateTimeMs(eventDate, prg.time) : null;
           const rows = (rowsByEvent.get(ev.code) || []).sort(
             (a, b) => a.heatNum - b.heatNum || a.laneNo - b.laneNo
           );
@@ -110,10 +149,13 @@ export const ObserverView: React.FC<ObserverViewProps> = ({
                 ? doneCount >= total || isHeatRollCallDone(rows)
                 : rows.some((r) => r.locked) || doneCount >= total;
 
-          const delayMins =
-            schedMins !== null && total > 0 && !isDone && nowMins > schedMins
-              ? nowMins - schedMins
-              : 0;
+          // 嚴格比對「系統設定的比賽日期＋賽程時間」：未到比賽日期絕不報延誤！
+          let delayMins = 0;
+          if (total > 0 && !isDone && schedMs !== null && nowDateTimeMs !== null) {
+            if (nowDateTimeMs > schedMs) {
+              delayMins = Math.floor((nowDateTimeMs - schedMs) / 60000);
+            }
+          }
 
           return {
             ev,
@@ -159,7 +201,7 @@ export const ObserverView: React.FC<ObserverViewProps> = ({
       const rank = { critical: 0, warning: 1, ok: 2 };
       return rank[a.severity] - rank[b.severity] || b.maxDelay - a.maxDelay;
     });
-  }, [db.events, nowMins, progMap, rowsByEvent]);
+  }, [db.events, finalsDate, heatsDate, nowDateTimeMs, progMap, rowsByEvent]);
 
   const delayedStations = stationReports.filter((s) => s.severity !== 'ok');
 
@@ -255,9 +297,16 @@ export const ObserverView: React.FC<ObserverViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5 rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold">
+            <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold">
               <Clock className="h-4 w-4 text-amber-200" />
-              基準時間：
+              基準：
+              <input
+                type="date"
+                value={effectiveDate}
+                onChange={(e) => setSimulatedDate(e.target.value)}
+                className="rounded-lg bg-white/20 px-1.5 py-0.5 font-mono text-white focus:outline-none"
+                title="可手動切換至比賽日期進行預演測試"
+              />
               <input
                 type="time"
                 value={effectiveTime}
@@ -265,10 +314,13 @@ export const ObserverView: React.FC<ObserverViewProps> = ({
                 className="rounded-lg bg-white/20 px-1.5 py-0.5 font-mono text-white focus:outline-none"
                 title="可手動調整時間進行預演測試"
               />
-              {simulatedTime && (
+              {(simulatedDate || simulatedTime) && (
                 <button
                   type="button"
-                  onClick={() => setSimulatedTime('')}
+                  onClick={() => {
+                    setSimulatedDate('');
+                    setSimulatedTime('');
+                  }}
                   className="rounded bg-white/20 px-1.5 py-0.5 text-[10px] hover:bg-white/30"
                 >
                   回實時
@@ -309,8 +361,18 @@ export const ObserverView: React.FC<ObserverViewProps> = ({
         <div className="mt-4 rounded-2xl bg-black/20 p-3.5 text-xs">
           {delayedStations.length === 0 ? (
             <div className="flex items-center gap-2 font-bold text-emerald-200">
-              <CheckCircle2 className="h-4 w-4" />
-              目前所有崗位均符合賽程預期時間（基準 {effectiveTime}），暫無需抽調人手。
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              {isBeforeMeetDay ? (
+                <span>
+                  尚未到比賽日期（系統設定：{heatsDate || '未設定'}
+                  {finalsDate && finalsDate !== heatsDate ? ` / ${finalsDate}` : ''}
+                  ），目前無延誤項目；如需預演延誤燈號，可將上方基準日期切至比賽日測試。
+                </span>
+              ) : (
+                <span>
+                  目前所有崗位均符合賽程預期時間（基準 {effectiveDate} {effectiveTime}），暫無需抽調人手。
+                </span>
+              )}
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2 font-bold text-amber-200">
