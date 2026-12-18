@@ -1,12 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
+  Check,
   Download,
   Hash,
+  Pencil,
   Plus,
   Search,
   Trash2,
   Upload,
   UserPlus,
+  X,
 } from 'lucide-react';
 import type { SportsDatabase, Student } from '../types.ts';
 import { downloadTextFile, importStudentsFile } from '../api.ts';
@@ -26,6 +30,10 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({ db, onUpdateDb, onNo
   const [classFilter, setClassFilter] = useState('ALL');
   const [gradeFilter, setGradeFilter] = useState('ALL');
   const [sexFilter, setSexFilter] = useState('ALL');
+  const [onlyQuestionMark, setOnlyQuestionMark] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editCname, setEditCname] = useState('');
+  const [editEname, setEditEname] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [draft, setDraft] = useState<Omit<Student, 'id'>>({
     clsLvl: 'P6',
@@ -52,10 +60,18 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({ db, onUpdateDb, onNo
     [activeStudents]
   );
 
+  const hasGarbledChar = (name: string) => /[?？\uFFFD]/.test(name || '');
+
+  const questionMarkCount = useMemo(
+    () => activeStudents.filter((s) => hasGarbledChar(s.cname)).length,
+    [activeStudents]
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return activeStudents
       .filter((s) => {
+        if (onlyQuestionMark && !hasGarbledChar(s.cname)) return false;
         if (classFilter !== 'ALL' && s.className !== classFilter) return false;
         if (gradeFilter !== 'ALL' && s.grade !== gradeFilter) return false;
         if (sexFilter !== 'ALL' && s.sex !== sexFilter) return false;
@@ -68,7 +84,58 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({ db, onUpdateDb, onNo
         );
       })
       .sort((a, b) => a.className.localeCompare(b.className) || a.classNo - b.classNo);
-  }, [activeStudents, search, classFilter, gradeFilter, sexFilter]);
+  }, [activeStudents, search, classFilter, gradeFilter, sexFilter, onlyQuestionMark]);
+
+  const handleStartEditName = (s: Student) => {
+    setEditingId(s.id);
+    setEditCname(s.cname);
+    setEditEname(s.ename || '');
+  };
+
+  const handleSaveEditName = (stu: Student) => {
+    const nextCname = editCname.trim();
+    const nextEname = editEname.trim();
+    if (!nextCname) {
+      onNotify('中文姓名不可為空白');
+      return;
+    }
+    onUpdateDb((prev) => ({
+      ...prev,
+      students: prev.students.map((s) =>
+        s.id === stu.id ? { ...s, cname: nextCname, ename: nextEname } : s
+      ),
+      // 同步更新已編道之線道名單（含接力賽跑手），清除成績時姓名將完整保留不變動
+      laneResults: prev.laneResults.map((r) => {
+        let changed = false;
+        let nextRow = r;
+        const matchSingle =
+          r.studentId === stu.id ||
+          (!r.studentId && r.className === stu.className && r.classNo === stu.classNo);
+        if (matchSingle && !r.runners) {
+          nextRow = { ...nextRow, cname: nextCname, ename: nextEname };
+          changed = true;
+        }
+        if (r.runners && r.runners.length > 0) {
+          const nextRunners = r.runners.map((rn) => {
+            if (
+              rn.studentId === stu.id ||
+              (rn.className === stu.className && rn.classNo === stu.classNo)
+            ) {
+              changed = true;
+              return { ...rn, cname: nextCname };
+            }
+            return rn;
+          });
+          if (changed) {
+            nextRow = { ...nextRow, runners: nextRunners };
+          }
+        }
+        return changed ? nextRow : r;
+      }),
+    }));
+    setEditingId(null);
+    onNotify(`已更新學生姓名：${stu.className}(${stu.classNo}) ${nextCname}（已同步至所有賽程名單）`);
+  };
 
   const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -339,6 +406,21 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({ db, onUpdateDb, onNo
           <option value="F">女 (F)</option>
         </select>
         <button
+          type="button"
+          onClick={() => setOnlyQuestionMark((v) => !v)}
+          className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-bold transition ${
+            onlyQuestionMark
+              ? 'border-amber-500 bg-amber-500 text-white shadow-xs'
+              : questionMarkCount > 0
+                ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+          }`}
+          title="篩選中文姓名含 ? 或亂碼的學生以便快速修正"
+        >
+          <AlertCircle className="h-4 w-4" />
+          搜尋 ? 人 ({questionMarkCount})
+        </button>
+        <button
           onClick={handleExportCsv}
           className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"
         >
@@ -375,8 +457,46 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({ db, onUpdateDb, onNo
                     <td className="px-4 py-2.5 font-semibold text-slate-800">{s.className}</td>
                     <td className="px-3 py-2.5 text-slate-600">{s.classNo}</td>
                     <td className="px-3 py-2.5 font-mono text-xs text-blue-700">{s.athleteNo}</td>
-                    <td className="px-4 py-2.5 font-medium text-slate-900">{s.cname}</td>
-                    <td className="px-4 py-2.5 text-xs text-slate-500">{s.ename}</td>
+                    <td className="px-4 py-2.5 font-medium text-slate-900">
+                      {editingId === s.id ? (
+                        <input
+                          type="text"
+                          autoFocus
+                          value={editCname}
+                          onChange={(e) => setEditCname(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleSaveEditName(s);
+                            if (e.key === 'Escape') setEditingId(null);
+                          }}
+                          className="w-28 rounded-lg border-2 border-teal-500 bg-white px-2 py-1 text-sm font-bold text-slate-900 focus:outline-none"
+                        />
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5">
+                          <span>{s.cname}</span>
+                          {hasGarbledChar(s.cname) && (
+                            <span className="rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-950">
+                              含?待修正
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5 text-xs text-slate-500">
+                      {editingId === s.id ? (
+                        <input
+                          type="text"
+                          value={editEname}
+                          onChange={(e) => setEditEname(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleSaveEditName(s);
+                            if (e.key === 'Escape') setEditingId(null);
+                          }}
+                          className="w-36 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs focus:border-teal-500 focus:outline-none"
+                        />
+                      ) : (
+                        s.ename
+                      )}
+                    </td>
                     <td className="px-3 py-2.5">
                       <span
                         className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
@@ -396,20 +516,57 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({ db, onUpdateDb, onNo
                       </span>
                     </td>
                     <td className="px-3 py-2.5 text-right">
-                      <button
-                        onClick={() => {
-                          if (!window.confirm(`確定刪除學生 ${s.className} ${s.cname}？`)) return;
-                          onUpdateDb((prev) => ({
-                            ...prev,
-                            students: prev.students.filter((x) => x.id !== s.id),
-                            entries: prev.entries.filter((x) => x.studentId !== s.id),
-                          }));
-                        }}
-                        className="text-slate-400 hover:text-red-600"
-                        title="刪除學生"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        {editingId === s.id ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleSaveEditName(s)}
+                              className="inline-flex items-center gap-0.5 rounded-lg bg-teal-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-teal-700"
+                              title="儲存修改"
+                            >
+                              <Check className="h-3.5 w-3.5" /> 儲存
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingId(null)}
+                              className="rounded-lg bg-slate-100 p-1 text-slate-500 hover:bg-slate-200"
+                              title="取消"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditName(s)}
+                              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-bold transition ${
+                                hasGarbledChar(s.cname)
+                                  ? 'bg-amber-100 text-amber-900 hover:bg-amber-200'
+                                  : 'text-slate-500 hover:bg-teal-50 hover:text-teal-700'
+                              }`}
+                              title="修改學生姓名"
+                            >
+                              <Pencil className="h-3.5 w-3.5" /> 改名
+                            </button>
+                            <button
+                              onClick={() => {
+                                if (!window.confirm(`確定刪除學生 ${s.className} ${s.cname}？`)) return;
+                                onUpdateDb((prev) => ({
+                                  ...prev,
+                                  students: prev.students.filter((x) => x.id !== s.id),
+                                  entries: prev.entries.filter((x) => x.studentId !== s.id),
+                                }));
+                              }}
+                              className="text-slate-400 hover:text-red-600"
+                              title="刪除學生"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );

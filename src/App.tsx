@@ -524,7 +524,7 @@ function TeacherApp() {
       void loadArchivesOnce().then((archives) => {
         setDb((prev) => (prev ? { ...prev, archives } : prev));
       });
-    } else if (page === 'dashboard' || page === 'championships') {
+    } else if (page === 'dashboard' || page === 'championships' || page === 'print') {
       void loadAllLaneResultsOnce(cur.events, cur.config).then((laneResults) => {
         setDb((prev) => (prev ? { ...prev, laneResults } : prev));
       });

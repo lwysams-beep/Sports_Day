@@ -302,7 +302,7 @@ export const PrintCenterPage: React.FC<PrintCenterPageProps> = ({ db, onUpdateDb
 
         {/* 依報表類型提供篩選 */}
         {(report === 'track_sheet' || report === 'field_sheet') && (
-          <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-3">
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3">
             <span className="text-xs font-semibold text-slate-600">選擇列印項目：</span>
             <select
               value={filterCode}
@@ -316,6 +316,11 @@ export const PrintCenterPage: React.FC<PrintCenterPageProps> = ({ db, onUpdateDb
                 </option>
               ))}
             </select>
+            {report === 'track_sheet' && (
+              <span className="text-[11px] text-slate-500">
+                （決賽晉級後，決賽裁判紙的「計時成績」與「名次」會保持空白供裁判手寫記錄）
+              </span>
+            )}
           </div>
         )}
 
@@ -993,10 +998,10 @@ export const PrintCenterPage: React.FC<PrintCenterPageProps> = ({ db, onUpdateDb
                               {r.cname} {r.ename && <span className="text-slate-500">({r.ename})</span>}
                             </td>
                             <td className="border border-slate-400 px-2 py-3 text-center font-mono">
-                              {r.record}
+                              {ev.round === 'FINAL' && r.status === '' ? '' : r.record || ''}
                             </td>
                             <td className="border border-slate-400 px-2 py-3 text-center font-bold">
-                              {r.heatPos || ''}
+                              {ev.round === 'FINAL' && r.status === '' ? '' : r.heatPos || ''}
                             </td>
                             <td className="border border-slate-400 px-2 py-3 text-center">{r.remarks}</td>
                           </tr>
