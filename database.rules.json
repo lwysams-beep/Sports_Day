@@ -5,14 +5,14 @@
     "sportsday": {
       "meta": {
         ".read": true,
-        ".write": "auth != null && (auth.token.email == 'ckysams@bcklas.edu.hk' || auth.token.email == 'lwysams@bcklas.edu.hk')",
+        ".write": "auth != null && (auth.token.email == 'ckysams@bcklas.edu.hk' || auth.token.email == 'lwysams@bcklas.edu.hk' || auth.token.email == 'admin@bcklas.edu.hk')",
         "updatedAt": {
           ".write": "auth != null"
         }
       },
       "public": {
         ".read": true,
-        ".write": "auth != null && (auth.token.email == 'ckysams@bcklas.edu.hk' || auth.token.email == 'lwysams@bcklas.edu.hk')",
+        ".write": "auth != null && (auth.token.email == 'ckysams@bcklas.edu.hk' || auth.token.email == 'lwysams@bcklas.edu.hk' || auth.token.email == 'admin@bcklas.edu.hk')",
         "updatedAt": {
           ".write": "auth != null"
         },
@@ -24,7 +24,7 @@
       },
       "private": {
         ".read": "auth != null",
-        ".write": "auth != null && (auth.token.email == 'ckysams@bcklas.edu.hk' || auth.token.email == 'lwysams@bcklas.edu.hk')",
+        ".write": "auth != null && (auth.token.email == 'ckysams@bcklas.edu.hk' || auth.token.email == 'lwysams@bcklas.edu.hk' || auth.token.email == 'admin@bcklas.edu.hk')",
         "updatedAt": {
           ".write": "auth != null"
         },
@@ -61,7 +61,7 @@
       },
       "backups": {
         ".read": "auth != null",
-        ".write": "auth != null && (auth.token.email == 'ckysams@bcklas.edu.hk' || auth.token.email == 'lwysams@bcklas.edu.hk')"
+        ".write": "auth != null && (auth.token.email == 'ckysams@bcklas.edu.hk' || auth.token.email == 'lwysams@bcklas.edu.hk' || auth.token.email == 'admin@bcklas.edu.hk')"
       }
     }
   }

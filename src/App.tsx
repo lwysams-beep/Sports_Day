@@ -1429,7 +1429,7 @@ function TeacherApp() {
                     <>
                       權限不足（Firebase 拒絕寫入）：目前登入帳號為{' '}
                       <span className="font-mono underline">{currentUserEmail || '未知'}</span>
-                      ，修改學生名單／系統設定僅限管理員帳號（ckysams@bcklas.edu.hk 或
+                      ，修改學生名單／系統設定僅限管理員帳號（admin@bcklas.edu.hk、ckysams@bcklas.edu.hk 或
                       lwysams@bcklas.edu.hk）操作！
                     </>
                   ) : (

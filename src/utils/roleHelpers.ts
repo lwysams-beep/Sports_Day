@@ -3,6 +3,7 @@ import type { EventType, LaneResult, ResultRole, SportEvent } from '../types.ts'
 export const ADMIN_EMAILS = [
   'ckysams@bcklas.edu.hk',
   'lwysams@bcklas.edu.hk',
+  'admin@bcklas.edu.hk',
 ] as const;
 
 export function isAdminEmail(email: string | null | undefined): boolean {
