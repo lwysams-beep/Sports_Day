@@ -25,10 +25,16 @@ import {
 interface ProgrammePageProps {
   db: SportsDatabase;
   onUpdateDb: (updater: (prev: SportsDatabase) => SportsDatabase) => void;
+  onSaveEventResults: (eventCode: string, nextEventRows: LaneResult[]) => void;
   onNotify: (msg: string) => void;
 }
 
-export const ProgrammePage: React.FC<ProgrammePageProps> = ({ db, onUpdateDb, onNotify }) => {
+export const ProgrammePage: React.FC<ProgrammePageProps> = ({
+  db,
+  onUpdateDb,
+  onSaveEventResults,
+  onNotify,
+}) => {
   const [selectedEventCode, setSelectedEventCode] = useState<string>(
     db.programme[0]?.eventCode || db.events[0]?.code || ''
   );
@@ -150,10 +156,7 @@ export const ProgrammePage: React.FC<ProgrammePageProps> = ({ db, onUpdateDb, on
       onNotify('此初賽尚未錄入任何有效成績，無法產生決賽名單！');
       return;
     }
-    onUpdateDb((prev) => ({
-      ...prev,
-      laneResults: [...prev.laneResults.filter((r) => r.eventCode !== finalEv.code), ...finalRows],
-    }));
+    onSaveEventResults(finalEv.code, finalRows);
     setSelectedEventCode(finalEv.code);
     setPromotedPopup({
       finalCode: finalEv.code,
@@ -181,13 +184,7 @@ export const ProgrammePage: React.FC<ProgrammePageProps> = ({ db, onUpdateDb, on
   const handleSaveManualEditFinal = () => {
     if (!manualEditModal) return;
     const sorted = [...manualEditModal.rows].sort((a, b) => a.laneNo - b.laneNo);
-    onUpdateDb((prev) => ({
-      ...prev,
-      laneResults: [
-        ...prev.laneResults.filter((r) => r.eventCode !== manualEditModal.eventCode),
-        ...sorted,
-      ],
-    }));
+    onSaveEventResults(manualEditModal.eventCode, sorted);
     setManualEditModal(null);
     onNotify(`已手動更新「${manualEditModal.eventCode}」決賽名單（共 ${sorted.length} 人）！`);
   };

@@ -1397,7 +1397,12 @@ function TeacherApp() {
             />
           )}
           {page === 'programme' && (
-            <ProgrammePage db={db} onUpdateDb={updateDb} onNotify={notify} />
+            <ProgrammePage
+              db={db}
+              onUpdateDb={updateDb}
+              onSaveEventResults={saveSingleEventResults}
+              onNotify={notify}
+            />
           )}
           {(page === 'results' || page === 'marshalling') && (
             <ResultsPage

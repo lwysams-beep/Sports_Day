@@ -747,39 +747,42 @@ export const SetupPage: React.FC<SetupPageProps> = ({
                   const eventMap = new Map(prev.events.map((e) => [e.code, e]));
                   return {
                     ...prev,
-                    laneResults: prev.laneResults.map((r) => {
-                      const ev = eventMap.get(r.eventCode);
-                      const isField = ev?.type === 'F' || Boolean(r.attempts);
-                      return {
-                        ...r,
-                        attempts: isField ? ['', '', ''] : undefined,
-                        record: '',
-                        status: '',
-                        checkedIn: false,
-                        heatPos: undefined,
-                        finalPos: undefined,
-                        isNewRecord: false,
-                        isEqualRecord: false,
-                        isStandard: false,
-                        posScore: 0,
-                        recScore: 0,
-                        stdScore: 0,
-                        partScore: 0,
-                        absScore: 0,
-                        totalScore: 0,
-                        remarks: '',
-                        locked: false,
-                        heatDone: false,
-                        updatedBy: undefined,
-                        updatedAt: undefined,
-                      };
-                    }),
+                    // 清空所有初賽晉級產生的「決賽 (FINAL)」名單（同步消除紫色脈衝邊框），保留初賽與直接決賽編道並清空成績點名
+                    laneResults: prev.laneResults
+                      .filter((r) => eventMap.get(r.eventCode)?.round !== 'FINAL')
+                      .map((r) => {
+                        const ev = eventMap.get(r.eventCode);
+                        const isField = ev?.type === 'F' || Boolean(r.attempts);
+                        return {
+                          ...r,
+                          attempts: isField ? ['', '', ''] : undefined,
+                          record: '',
+                          status: '',
+                          checkedIn: false,
+                          heatPos: undefined,
+                          finalPos: undefined,
+                          isNewRecord: false,
+                          isEqualRecord: false,
+                          isStandard: false,
+                          posScore: 0,
+                          recScore: 0,
+                          stdScore: 0,
+                          partScore: 0,
+                          absScore: 0,
+                          totalScore: 0,
+                          remarks: '',
+                          locked: false,
+                          heatDone: false,
+                          updatedBy: undefined,
+                          updatedAt: undefined,
+                        };
+                      }),
                     brokenRecords: [],
                     handledAnnouncements: {},
                     auditLogs: [],
                   };
                 });
-                onNotify('已重設所有成績記錄、點名與完成狀態（學生、報名與編道均保留）！');
+                onNotify('已重設所有成績記錄、點名與決賽晉級名單（學生、報名與初賽編道均保留）！');
               }}
               className="inline-flex items-center gap-2 rounded-xl border-2 border-rose-500 bg-rose-600 px-4 py-2 text-sm font-bold text-white shadow-xs hover:bg-rose-700"
             >

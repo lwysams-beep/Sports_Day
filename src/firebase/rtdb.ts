@@ -1115,9 +1115,9 @@ export function subscribeStationPresence(
 }
 
 /**
- * 專供徑項起點／終點即時接收「新晉級決賽名單」通知：
- * 只監聽 laneResults 的 onChildAdded，當賽程編道剛產生新決賽名單時立即同步，
- * 讓項目列表即時亮起「紫色脈衝邊框 + (已入決賽名單)」，且對進行中的初賽 0 多餘流量！
+ * 專供徑項起點／終點即時接收「決賽名單」的新增、手動更改與重設清除：
+ * 監聽 laneResults 的 onChildAdded / onChildChanged / onChildRemoved，並只處理 round === 'FINAL' 的項目，
+ * 讓項目列表即時亮起或重設「紫色脈衝邊框 + (已入決賽名單)」。
  */
 export function subscribeNewFinalEvents(
   events: SportEvent[],
@@ -1131,18 +1131,40 @@ export function subscribeNewFinalEvents(
   if (finalEventMap.size === 0) return () => {};
 
   const lanesRef = ref(getFirebaseDb(), `${PRIVATE_PATH}/laneResults`);
-  return onChildAdded(
+  const handleSnap = (snapKey: string | null, rawVal: unknown) => {
+    if (!snapKey) return;
+    const ev = finalEventMap.get(snapKey);
+    if (!ev) return;
+    const rawRows = fromRtdbCollection<LaneResult>(
+      rawVal as Record<string, LaneResult> | LaneResult[]
+    );
+    onFinalEventRows(ev.code, recalculateEventResults(ev, rawRows, config));
+  };
+
+  const unsubAdd = onChildAdded(
+    lanesRef,
+    (snap) => handleSnap(snap.key, snap.val()),
+    (err) => onError?.(err)
+  );
+  const unsubChange = onChildChanged(
+    lanesRef,
+    (snap) => handleSnap(snap.key, snap.val()),
+    (err) => onError?.(err)
+  );
+  const unsubRemove = onChildRemoved(
     lanesRef,
     (snap) => {
       if (!snap.key) return;
       const ev = finalEventMap.get(snap.key);
       if (!ev) return;
-      const rawRows = fromRtdbCollection<LaneResult>(
-        snap.val() as Record<string, LaneResult> | LaneResult[]
-      );
-      if (rawRows.length === 0) return;
-      onFinalEventRows(ev.code, recalculateEventResults(ev, rawRows, config));
+      onFinalEventRows(ev.code, []);
     },
     (err) => onError?.(err)
   );
+
+  return () => {
+    unsubAdd();
+    unsubChange();
+    unsubRemove();
+  };
 }
