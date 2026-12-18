@@ -779,6 +779,7 @@ export const SetupPage: React.FC<SetupPageProps> = ({
                       }),
                     brokenRecords: [],
                     handledAnnouncements: {},
+                    awardedItems: {},
                     auditLogs: [],
                   };
                 });

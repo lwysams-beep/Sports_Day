@@ -48,6 +48,11 @@
             ".write": "auth != null"
           }
         },
+        "awardedItems": {
+          "$awardKey": {
+            ".write": "auth != null"
+          }
+        },
         "presence": {
           "$sessionId": {
             ".write": "auth != null"

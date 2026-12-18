@@ -33,6 +33,7 @@ import { RoleSelectorView } from '../components/RoleSelectorView.tsx';
 import { ScoreKeypadModal } from '../components/ScoreKeypadModal.tsx';
 import { CommandDeskView } from '../components/CommandDeskView.tsx';
 import { ObserverView } from '../components/ObserverView.tsx';
+import { AwardsView } from '../components/AwardsView.tsx';
 
 interface MobileEntryViewProps {
   db: SportsDatabase;
@@ -49,6 +50,7 @@ interface MobileEntryViewProps {
     immediate?: boolean
   ) => void;
   onToggleAnnouncementHandled: (key: string, handled: boolean) => void;
+  onToggleAwarded: (key: string, awarded: boolean) => void;
   stationPresence?: StationPresence[];
   presenceError?: string | null;
   overviewLiveSync?: boolean;
@@ -69,6 +71,7 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
   onChangeOperatorName,
   onPatchEventRows,
   onToggleAnnouncementHandled,
+  onToggleAwarded,
   stationPresence = [],
   presenceError = null,
   overviewLiveSync = true,
@@ -89,10 +92,10 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
   } | null>(null);
   const [rollCallPromptHeat, setRollCallPromptHeat] = useState<number | null>(null);
 
-  // 切換角色時重置選中項目；司令台／觀測員刷新全場數據
+  // 切換角色時重置選中項目；司令台／觀測員／頒獎刷新全場數據
   useEffect(() => {
     setSelectedCode(null);
-    if (selectedRole === 'COMMAND' || selectedRole === 'OBSERVER') {
+    if (selectedRole === 'COMMAND' || selectedRole === 'OBSERVER' || selectedRole === 'AWARDS') {
       onActiveEventChange(null);
       onRefreshAllLanes?.();
     }
@@ -468,6 +471,15 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
             presenceError={presenceError}
             liveSyncEnabled={overviewLiveSync}
             onToggleLiveSync={onToggleOverviewLiveSync}
+            onRefreshAll={onRefreshAllLanes}
+          />
+        ) : selectedRole === 'AWARDS' ? (
+          <AwardsView
+            db={db}
+            operatorName={operatorName}
+            liveSyncEnabled={overviewLiveSync}
+            onToggleLiveSync={onToggleOverviewLiveSync}
+            onToggleAwarded={onToggleAwarded}
             onRefreshAll={onRefreshAllLanes}
           />
         ) : !selectedEvent ? (

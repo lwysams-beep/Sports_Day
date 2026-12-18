@@ -21,6 +21,7 @@ interface RoleSelectorViewProps {
 const ROLE_ICON_MAP: Record<ResultRole, React.ElementType> = {
   COMMAND: Megaphone,
   OBSERVER: Activity,
+  AWARDS: Award,
   TRACK_START: ClipboardCheck,
   TRACK_FINISH: Timer,
   LONG_JUMP_M: Ruler,
@@ -32,6 +33,7 @@ const ROLE_ICON_MAP: Record<ResultRole, React.ElementType> = {
 const ROLE_STYLE_MAP: Record<ResultRole, string> = {
   COMMAND: 'bg-teal-600 text-white',
   OBSERVER: 'bg-amber-500 text-white',
+  AWARDS: 'bg-yellow-500 text-slate-950',
   TRACK_START: 'bg-sky-600 text-white',
   TRACK_FINISH: 'bg-emerald-600 text-white',
   LONG_JUMP_M: 'bg-indigo-600 text-white',

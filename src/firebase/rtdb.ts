@@ -390,6 +390,7 @@ function parsePrivateSnapshot(raw: Record<string, unknown> | null): SportsDataba
     archives,
     auditLogs,
     handledAnnouncements: (raw.handledAnnouncements || {}) as SportsDatabase['handledAnnouncements'],
+    awardedItems: (raw.awardedItems || {}) as SportsDatabase['awardedItems'],
   };
 }
 
@@ -612,6 +613,7 @@ export async function loadCoreDatabaseOnce(): Promise<SportsDatabase | null> {
     brkSnap,
     teamSnap,
     annSnap,
+    awardSnap,
   ] = await Promise.all([
     get(ref(db, `${PRIVATE_PATH}/config`)),
     get(ref(db, `${PRIVATE_PATH}/version`)),
@@ -624,6 +626,7 @@ export async function loadCoreDatabaseOnce(): Promise<SportsDatabase | null> {
     get(ref(db, `${PRIVATE_PATH}/brokenRecords`)),
     get(ref(db, `${PRIVATE_PATH}/serviceTeams`)),
     get(ref(db, `${PRIVATE_PATH}/handledAnnouncements`)),
+    get(ref(db, `${PRIVATE_PATH}/awardedItems`)),
   ]);
 
   if (!cfgSnap.exists()) return null;
@@ -639,6 +642,7 @@ export async function loadCoreDatabaseOnce(): Promise<SportsDatabase | null> {
     brokenRecords: brkSnap.val(),
     serviceTeams: teamSnap.val(),
     handledAnnouncements: annSnap.val(),
+    awardedItems: awardSnap.val(),
   });
 }
 
@@ -747,6 +751,7 @@ export async function writeFullDatabaseFirebase(
     [`${PRIVATE_PATH}/brokenRecords`]: stripUndefined(payload.brokenRecords || []),
     [`${PRIVATE_PATH}/serviceTeams`]: stripUndefined(payload.serviceTeams || []),
     [`${PRIVATE_PATH}/handledAnnouncements`]: stripUndefined(payload.handledAnnouncements || {}),
+    [`${PRIVATE_PATH}/awardedItems`]: stripUndefined(payload.awardedItems || {}),
     [PUBLIC_PATH]: stripUndefined({
       enabled: publicEnabled,
       updatedAt: nowIso,
@@ -956,6 +961,30 @@ export async function setHandledAnnouncementFirebase(
   await update(ref(getFirebaseDb()), {
     [`${PRIVATE_PATH}/handledAnnouncements/${safeKey}`]: record ? stripUndefined(record) : null,
   });
+}
+
+export async function setAwardedItemFirebase(
+  awardKey: string,
+  record: { awardedAt: string; awardedBy: string } | null
+): Promise<void> {
+  const safeKey = toRtdbKey(awardKey);
+  await update(ref(getFirebaseDb()), {
+    [`${PRIVATE_PATH}/awardedItems/${safeKey}`]: record ? stripUndefined(record) : null,
+  });
+}
+
+export function subscribeAwardedItems(
+  onData: (awarded: NonNullable<SportsDatabase['awardedItems']>) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const awardRef = ref(getFirebaseDb(), `${PRIVATE_PATH}/awardedItems`);
+  return onValue(
+    awardRef,
+    (snap) => {
+      onData((snap.exists() ? snap.val() : {}) as NonNullable<SportsDatabase['awardedItems']>);
+    },
+    (err) => onError?.(err)
+  );
 }
 
 /**

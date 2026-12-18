@@ -38,6 +38,14 @@ export const RESULT_ROLES: RoleMeta[] = [
     needsRollCallBeforeEntry: false,
   },
   {
+    id: 'AWARDS',
+    label: '頒獎',
+    shortLabel: '頒獎',
+    desc: '接收司令台已公佈之單項得獎名單及班際／全場總冠軍，標記「已頒獎」與追蹤完成度',
+    category: 'overview',
+    needsRollCallBeforeEntry: false,
+  },
+  {
     id: 'TRACK_START',
     label: '徑項 (起點)',
     shortLabel: '徑項起點',
@@ -106,6 +114,7 @@ export function eventMatchesRole(ev: SportEvent, role: ResultRole): boolean {
   switch (role) {
     case 'COMMAND':
     case 'OBSERVER':
+    case 'AWARDS':
       return true;
     case 'TRACK_START':
     case 'TRACK_FINISH':

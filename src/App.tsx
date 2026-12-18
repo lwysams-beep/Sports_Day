@@ -57,7 +57,9 @@ import {
   patchEventRowsFirebase,
   registerStationPresence,
   replaceEventResultsFirebase,
+  setAwardedItemFirebase,
   setHandledAnnouncementFirebase,
+  subscribeAwardedItems,
   subscribeFirebaseAuth,
   subscribeFirebaseConnection,
   subscribeHandledAnnouncements,
@@ -450,10 +452,11 @@ function TeacherApp() {
     return () => unsub();
   }, [auth?.authenticated, firebaseMode, mobileMode, page, selectedRole]);
 
-  // Firebase 模式：電腦版與手機版的「司令台／觀測員／總覽主頁／冠軍總榜」皆啟用單項目增量實時訂閱 (onChildChanged)
+  // Firebase 模式：電腦版與手機版的「司令台／觀測員／頒獎／總覽主頁／冠軍總榜」皆啟用單項目增量實時訂閱 (onChildChanged)
   // 任何裝置一寫入成績，所有電腦版與手機版畫面 1 秒內同步更新，且只傳變動的單一項目（~3-5 KB）！
   useEffect(() => {
-    const isOverviewRole = selectedRole === 'COMMAND' || selectedRole === 'OBSERVER';
+    const isOverviewRole =
+      selectedRole === 'COMMAND' || selectedRole === 'OBSERVER' || selectedRole === 'AWARDS';
     const isInResultsContext = mobileMode || page === 'results' || page === 'marshalling';
     const isBoardPage = !mobileMode && (page === 'dashboard' || page === 'championships');
     const shouldLiveSync = (isOverviewRole && isInResultsContext && overviewLiveSync) || isBoardPage;
@@ -495,9 +498,19 @@ function TeacherApp() {
       }
     );
 
+    const unsubAwards = subscribeAwardedItems(
+      (awardedItems) => {
+        setDb((cur) => (cur ? { ...cur, awardedItems } : cur));
+      },
+      (err) => {
+        console.error('[Firebase RTDB] 已頒獎記錄訂閱錯誤:', err);
+      }
+    );
+
     return () => {
       unsubLanes();
       unsubAnn();
+      unsubAwards();
     };
   }, [auth?.authenticated, firebaseMode, hasDb, mobileMode, overviewLiveSync, page, selectedRole]);
 
@@ -562,6 +575,33 @@ function TeacherApp() {
         });
       }
       notify(handled ? '已標記為「已處理」' : '已移回「待處理」消息');
+    },
+    [firebaseMode, notify, operatorName]
+  );
+
+  const handleToggleAwarded = useCallback(
+    (key: string, awarded: boolean) => {
+      const record = awarded
+        ? { awardedAt: new Date().toISOString(), awardedBy: operatorName || '頒獎組' }
+        : null;
+      setDb((prev) => {
+        if (!prev) return prev;
+        const nextMap = { ...(prev.awardedItems || {}) };
+        if (record) nextMap[key] = record;
+        else delete nextMap[key];
+        return { ...prev, awardedItems: nextMap };
+      });
+      if (firebaseMode) {
+        void setAwardedItemFirebase(key, record).catch(() => setSaveState('error'));
+      } else {
+        updateDb((prev) => {
+          const nextMap = { ...(prev.awardedItems || {}) };
+          if (record) nextMap[key] = record;
+          else delete nextMap[key];
+          return { ...prev, awardedItems: nextMap };
+        });
+      }
+      notify(awarded ? '已標記為「已頒獎」🏆' : '已移回「待頒獎」名單');
     },
     [firebaseMode, notify, operatorName]
   );
@@ -1107,6 +1147,7 @@ function TeacherApp() {
           onChangeOperatorName={updateOperatorName}
           onPatchEventRows={patchEventRows}
           onToggleAnnouncementHandled={handleToggleAnnouncementHandled}
+          onToggleAwarded={handleToggleAwarded}
           stationPresence={stationPresence}
           presenceError={presenceError}
           overviewLiveSync={overviewLiveSync}
@@ -1415,6 +1456,7 @@ function TeacherApp() {
               onSaveEventResults={saveSingleEventResults}
               onPatchEventRows={patchEventRows}
               onToggleAnnouncementHandled={handleToggleAnnouncementHandled}
+              onToggleAwarded={handleToggleAwarded}
               stationPresence={stationPresence}
               presenceError={presenceError}
               overviewLiveSync={overviewLiveSync}

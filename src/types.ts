@@ -182,6 +182,7 @@ export interface LaneResult {
 export type ResultRole =
   | 'COMMAND'
   | 'OBSERVER'
+  | 'AWARDS'
   | 'TRACK_START'
   | 'TRACK_FINISH'
   | 'LONG_JUMP_M'
@@ -192,6 +193,11 @@ export type ResultRole =
 export interface HandledAnnouncementRecord {
   handledAt: string;
   handledBy: string;
+}
+
+export interface AwardedItemRecord {
+  awardedAt: string;
+  awardedBy: string;
 }
 
 export interface StationPresence {
@@ -289,4 +295,5 @@ export interface SportsDatabase {
   archives?: YearlyArchive[]; // 歷屆運動會永久封存檔案
   auditLogs?: AuditLogEntry[]; // 成績錄入與修改審計日誌（保留最近 1000 筆）
   handledAnnouncements?: Record<string, HandledAnnouncementRecord>; // 司令台已處理公佈消息
+  awardedItems?: Record<string, AwardedItemRecord>; // 頒獎組已頒獎記錄（獨立於司令台）
 }

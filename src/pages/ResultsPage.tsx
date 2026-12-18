@@ -38,6 +38,7 @@ import { RoleSelectorView } from '../components/RoleSelectorView.tsx';
 import { ScoreKeypadModal } from '../components/ScoreKeypadModal.tsx';
 import { CommandDeskView } from '../components/CommandDeskView.tsx';
 import { ObserverView } from '../components/ObserverView.tsx';
+import { AwardsView } from '../components/AwardsView.tsx';
 
 interface ResultsPageProps {
   db: SportsDatabase;
@@ -54,6 +55,7 @@ interface ResultsPageProps {
     immediate?: boolean
   ) => void;
   onToggleAnnouncementHandled: (key: string, handled: boolean) => void;
+  onToggleAwarded: (key: string, awarded: boolean) => void;
   stationPresence?: StationPresence[];
   presenceError?: string | null;
   overviewLiveSync?: boolean;
@@ -86,6 +88,7 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
   onSaveEventResults,
   onPatchEventRows,
   onToggleAnnouncementHandled,
+  onToggleAwarded,
   stationPresence = [],
   presenceError = null,
   overviewLiveSync = true,
@@ -137,7 +140,7 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
       onActiveEventChange?.(null);
       return;
     }
-    if (selectedRole === 'COMMAND' || selectedRole === 'OBSERVER') {
+    if (selectedRole === 'COMMAND' || selectedRole === 'OBSERVER' || selectedRole === 'AWARDS') {
       onActiveEventChange?.(null);
       onRefreshAllLanes?.();
       return;
@@ -148,7 +151,13 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
   }, [selectedRole, roleEvents, selectedCode, onActiveEventChange, onRefreshAllLanes]);
 
   useEffect(() => {
-    if (selectedRole && selectedRole !== 'COMMAND' && selectedRole !== 'OBSERVER' && selectedCode) {
+    if (
+      selectedRole &&
+      selectedRole !== 'COMMAND' &&
+      selectedRole !== 'OBSERVER' &&
+      selectedRole !== 'AWARDS' &&
+      selectedCode
+    ) {
       onActiveEventChange?.(selectedCode);
     } else {
       onActiveEventChange?.(null);
@@ -538,8 +547,20 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
         />
       )}
 
+      {/* ================= 角色：頒獎 ================= */}
+      {selectedRole === 'AWARDS' && (
+        <AwardsView
+          db={db}
+          operatorName={operatorName}
+          liveSyncEnabled={overviewLiveSync}
+          onToggleLiveSync={onToggleOverviewLiveSync}
+          onToggleAwarded={onToggleAwarded}
+          onRefreshAll={onRefreshAllLanes}
+        />
+      )}
+
       {/* ================= 角色：徑項起點／徑項終點／跳遠／擲項 ================= */}
-      {selectedRole !== 'COMMAND' && selectedRole !== 'OBSERVER' && (
+      {selectedRole !== 'COMMAND' && selectedRole !== 'OBSERVER' && selectedRole !== 'AWARDS' && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* 左側項目清單 */}
           <div className="lg:col-span-4 xl:col-span-3">
