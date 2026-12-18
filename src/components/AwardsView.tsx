@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { LaneResult, SportEvent, SportsDatabase } from '../types.ts';
 import { computeStandings } from '../engine/sportsEngine.ts';
+import { isFinalCancelledByRain } from '../utils/roleHelpers.ts';
 
 interface AwardsViewProps {
   db: SportsDatabase;
@@ -26,6 +27,7 @@ interface AwardsViewProps {
 interface EventAwardCard {
   awardKey: string;
   commandKey: string;
+  isTimedFinal?: boolean;
   eventNum: number;
   time: string;
   event: SportEvent;
@@ -77,11 +79,14 @@ export const AwardsView: React.FC<AwardsViewProps> = ({
   const handledMap = db.handledAnnouncements || {};
   const awardedMap = db.awardedItems || {};
 
-  // ================= Tab 1：項目頒獎卡片（只含決賽／直接決賽） =================
+  // ================= Tab 1：項目頒獎卡片（含決賽／直接決賽，以及雨天小王子定為「計時決賽」的初賽） =================
   const allEventAwardCards = useMemo<EventAwardCard[]>(() => {
     const cards: EventAwardCard[] = [];
+    const rainyDecisions = db.rainyPlan?.decisions || {};
     for (const ev of db.events) {
-      if (ev.round === 'HEAT') continue; // 初賽不頒獎
+      const isTimedFinal = ev.round === 'HEAT' && rainyDecisions[ev.code]?.mode === 'TIMED_FINAL';
+      if (ev.round === 'HEAT' && !isTimedFinal) continue; // 一般初賽不頒獎
+      if (isFinalCancelledByRain(ev, db.events, db.rainyPlan)) continue; // 已被雨天取消的決賽不頒獎
       const rows = rowsByEvent.get(ev.code) || [];
       if (rows.length === 0) continue;
       const validOk = rows
@@ -110,6 +115,7 @@ export const AwardsView: React.FC<AwardsViewProps> = ({
       cards.push({
         awardKey: `award_event__${ev.code}`,
         commandKey,
+        isTimedFinal,
         eventNum: prg?.eventNum ?? 999,
         time: prg?.time || '—',
         event: ev,
@@ -125,7 +131,7 @@ export const AwardsView: React.FC<AwardsViewProps> = ({
       if (a.isEventCompleted !== b.isEventCompleted) return a.isEventCompleted ? -1 : 1;
       return a.eventNum - b.eventNum;
     });
-  }, [db.events, handledMap, progMap, rowsByEvent]);
+  }, [db.events, db.rainyPlan, handledMap, progMap, rowsByEvent]);
 
   const releasedEventCards = allEventAwardCards.filter((c) => c.isCommandHandled);
   const unreleasedEventCount = allEventAwardCards.length - releasedEventCards.length;
@@ -448,6 +454,11 @@ export const AwardsView: React.FC<AwardsViewProps> = ({
                           <span className="font-mono text-xs font-bold text-teal-800">
                             #{card.eventNum} {card.time}
                           </span>
+                          {card.isTimedFinal && (
+                            <span className="rounded-md bg-blue-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                              🔵 計時決賽
+                            </span>
+                          )}
                           {card.isCommandHandled ? (
                             <span className="rounded-md bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
                               ✓ 司令台已確認

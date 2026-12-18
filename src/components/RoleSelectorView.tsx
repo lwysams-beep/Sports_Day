@@ -3,6 +3,7 @@ import {
   Activity,
   Award,
   ClipboardCheck,
+  CloudRain,
   Flag,
   Megaphone,
   Ruler,
@@ -14,6 +15,7 @@ import { RESULT_ROLES } from '../utils/roleHelpers.ts';
 
 interface RoleSelectorViewProps {
   operatorName: string;
+  isAdmin?: boolean;
   onSelectRole: (role: ResultRole) => void;
   compact?: boolean;
 }
@@ -22,6 +24,7 @@ const ROLE_ICON_MAP: Record<ResultRole, React.ElementType> = {
   COMMAND: Megaphone,
   OBSERVER: Activity,
   AWARDS: Award,
+  RAINY_PRINCE: CloudRain,
   TRACK_START: ClipboardCheck,
   TRACK_FINISH: Timer,
   LONG_JUMP_M: Ruler,
@@ -34,6 +37,7 @@ const ROLE_STYLE_MAP: Record<ResultRole, string> = {
   COMMAND: 'bg-teal-600 text-white',
   OBSERVER: 'bg-amber-500 text-white',
   AWARDS: 'bg-yellow-500 text-slate-950',
+  RAINY_PRINCE: 'bg-blue-600 text-white',
   TRACK_START: 'bg-sky-600 text-white',
   TRACK_FINISH: 'bg-emerald-600 text-white',
   LONG_JUMP_M: 'bg-indigo-600 text-white',
@@ -44,9 +48,11 @@ const ROLE_STYLE_MAP: Record<ResultRole, string> = {
 
 export const RoleSelectorView: React.FC<RoleSelectorViewProps> = ({
   operatorName,
+  isAdmin = false,
   onSelectRole,
   compact = false,
 }) => {
+  const visibleRoles = RESULT_ROLES.filter((r) => !r.adminOnly || isAdmin);
   return (
     <div className={compact ? 'space-y-3' : 'space-y-6'}>
       <div className="rounded-3xl bg-gradient-to-r from-teal-700 to-teal-600 p-5 text-white shadow-md">
@@ -67,7 +73,7 @@ export const RoleSelectorView: React.FC<RoleSelectorViewProps> = ({
           compact ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
         }`}
       >
-        {RESULT_ROLES.map((role) => {
+        {visibleRoles.map((role) => {
           const Icon = ROLE_ICON_MAP[role.id] || Award;
           const badgeClass = ROLE_STYLE_MAP[role.id];
           return (

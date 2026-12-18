@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  CloudRain,
   Flame,
   Megaphone,
   RefreshCw,
@@ -10,7 +11,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import type { LaneResult, SportEvent, SportsDatabase } from '../types.ts';
-import { getScoreCellColorClass } from '../utils/roleHelpers.ts';
+import { getScoreCellColorClass, isFinalCancelledByRain } from '../utils/roleHelpers.ts';
 
 interface CommandDeskViewProps {
   db: SportsDatabase;
@@ -24,6 +25,7 @@ interface CommandDeskViewProps {
 interface AnnouncementItem {
   key: string;
   kind: 'RESULT' | 'FINALISTS';
+  isTimedFinal?: boolean;
   eventNum: number;
   time: string;
   event: SportEvent;
@@ -59,13 +61,18 @@ export const CommandDeskView: React.FC<CommandDeskViewProps> = ({
   }, [db.laneResults]);
 
   const handledMap = db.handledAnnouncements || {};
+  const rainyActive = Boolean(db.rainyPlan?.active);
+  const rainyDecisions = db.rainyPlan?.decisions || {};
 
-  // 自動彙整「成績公佈」與「決賽名單公佈」消息
+  // 自動彙整「成績公佈」與「決賽名單公佈」消息（支援雨天小王子介入審批分流）
   const announcements = useMemo<AnnouncementItem[]>(() => {
     const items: AnnouncementItem[] = [];
     const numLanes = db.config.numLanes || 8;
 
     for (const ev of db.events) {
+      // 若該決賽已被雨天小王子取消（改由初賽計時決出名次），不重複出現在公佈清單
+      if (isFinalCancelledByRain(ev, db.events, db.rainyPlan)) continue;
+
       const rows = rowsByEvent.get(ev.code) || [];
       if (rows.length === 0) continue;
       const validOk = rows
@@ -78,6 +85,27 @@ export const CommandDeskView: React.FC<CommandDeskViewProps> = ({
       const newRecords = validOk.filter((r) => r.isNewRecord);
 
       if (ev.round === 'HEAT') {
+        const decision = rainyDecisions[ev.code];
+        if (ev.type === 'T' && decision?.mode === 'TIMED_FINAL') {
+          // 雨天小王子決定「以計時成績為決賽成績」：冠亞季軍直接作為成績公佈，並以藍色脈衝邊框標示！
+          const top3 = validOk.filter((r) => (r.finalPos || 99) <= 3);
+          items.push({
+            key: `result__${ev.code}`,
+            kind: 'RESULT',
+            isTimedFinal: true,
+            eventNum: prg?.eventNum ?? 999,
+            time: prg?.time || '—',
+            event: ev,
+            isEventCompleted,
+            rows: top3.length > 0 ? top3 : validOk.slice(0, 3),
+            newRecords,
+          });
+          continue;
+        }
+        // 當「啟用雨天計時方案」開啟中，徑賽初賽須等「雨天小王子」按決定後才送來司令台
+        if (ev.type === 'T' && rainyActive && decision?.mode !== 'FINAL') {
+          continue;
+        }
         // 初賽：產生「決賽名單公佈」消息（顯示晉級前 numLanes 名）
         const qualifiers = validOk.slice(0, numLanes);
         items.push({
@@ -111,7 +139,7 @@ export const CommandDeskView: React.FC<CommandDeskViewProps> = ({
       if (a.isEventCompleted !== b.isEventCompleted) return a.isEventCompleted ? -1 : 1;
       return a.eventNum - b.eventNum;
     });
-  }, [db.config.numLanes, db.events, progMap, rowsByEvent]);
+  }, [db.config.numLanes, db.events, db.rainyPlan, progMap, rainyActive, rainyDecisions, rowsByEvent]);
 
   const pendingCount = announcements.filter((a) => !handledMap[a.key]).length;
   const handledCount = announcements.length - pendingCount;
@@ -168,6 +196,19 @@ export const CommandDeskView: React.FC<CommandDeskViewProps> = ({
 
   return (
     <div className="space-y-4">
+      {/* 雨天小王子介入提示：藍色方格 */}
+      {rainyActive && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-blue-500 bg-blue-600 px-4 py-3 text-white shadow-md">
+          <div className="flex items-center gap-2.5">
+            <CloudRain className="h-5 w-5 shrink-0 text-sky-200" />
+            <span className="text-sm font-black tracking-wide">(雨天小王子介入)</span>
+            <span className="text-xs text-blue-100">
+              目前啟用雨天計時方案：徑賽初賽將先由雨天小王子決定「晉級決賽」或「計時決賽」後才送來司令台。
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* 司令台頂部總覽卡 */}
       <div className="rounded-3xl bg-gradient-to-r from-teal-700 to-teal-600 p-5 text-white shadow-md">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -304,9 +345,11 @@ export const CommandDeskView: React.FC<CommandDeskViewProps> = ({
                     className={`rounded-2xl border-2 bg-white p-4 shadow-xs transition ${
                       handled
                         ? 'border-slate-200 opacity-70'
-                        : item.kind === 'RESULT'
-                          ? 'border-teal-300'
-                          : 'border-sky-300'
+                        : item.isTimedFinal
+                          ? 'blue-pulse-card bg-blue-50/20'
+                          : item.kind === 'RESULT'
+                            ? 'border-teal-300'
+                            : 'border-sky-300'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -314,12 +357,18 @@ export const CommandDeskView: React.FC<CommandDeskViewProps> = ({
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span
                             className={`rounded-md px-2 py-0.5 text-[11px] font-extrabold ${
-                              item.kind === 'RESULT'
-                                ? 'bg-teal-100 text-teal-900'
-                                : 'bg-sky-100 text-sky-900'
+                              item.isTimedFinal
+                                ? 'bg-blue-600 text-white'
+                                : item.kind === 'RESULT'
+                                  ? 'bg-teal-100 text-teal-900'
+                                  : 'bg-sky-100 text-sky-900'
                             }`}
                           >
-                            {item.kind === 'RESULT' ? '🏆 成績公佈' : '📣 決賽名單公佈'}
+                            {item.isTimedFinal
+                              ? '🔵 計時賽成績公佈（決賽取消）'
+                              : item.kind === 'RESULT'
+                                ? '🏆 成績公佈'
+                                : '📣 決賽名單公佈'}
                           </span>
                           <span className="font-mono text-xs text-slate-500">
                             #{item.eventNum} {item.time}

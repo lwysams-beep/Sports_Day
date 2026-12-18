@@ -21,6 +21,8 @@ import type {
   AuditLogEntry,
   EntryRecord,
   LaneResult,
+  RainyEventDecision,
+  RainyPlanState,
   SchoolConfig,
   SportEvent,
   SportsDatabase,
@@ -303,6 +305,39 @@ function recalculateAllEvents(
   return out;
 }
 
+function parseRainyPlan(raw: unknown): RainyPlanState {
+  if (!raw || typeof raw !== 'object') {
+    return { active: false, decisions: {} };
+  }
+  const obj = raw as { active?: boolean; decisions?: Record<string, RainyEventDecision> };
+  const decisions: Record<string, RainyEventDecision> = {};
+  if (obj.decisions && typeof obj.decisions === 'object') {
+    for (const [k, v] of Object.entries(obj.decisions)) {
+      if (v && typeof v === 'object' && v.mode) {
+        const code = v.eventCode || k;
+        decisions[code] = { ...v, eventCode: code };
+      }
+    }
+  }
+  return {
+    active: Boolean(obj.active),
+    decisions,
+  };
+}
+
+function serializeRainyPlan(plan?: RainyPlanState) {
+  const safeDecisions: Record<string, RainyEventDecision> = {};
+  for (const [code, dec] of Object.entries(plan?.decisions || {})) {
+    if (dec && dec.mode) {
+      safeDecisions[toRtdbKey(code)] = stripUndefined({ ...dec, eventCode: code });
+    }
+  }
+  return stripUndefined({
+    active: Boolean(plan?.active),
+    decisions: safeDecisions,
+  });
+}
+
 function parsePrivateSnapshot(raw: Record<string, unknown> | null): SportsDatabase | null {
   if (!raw || !raw.config) return null;
   const rawConfig = raw.config as Partial<SchoolConfig>;
@@ -391,6 +426,7 @@ function parsePrivateSnapshot(raw: Record<string, unknown> | null): SportsDataba
     auditLogs,
     handledAnnouncements: (raw.handledAnnouncements || {}) as SportsDatabase['handledAnnouncements'],
     awardedItems: (raw.awardedItems || {}) as SportsDatabase['awardedItems'],
+    rainyPlan: parseRainyPlan(raw.rainyPlan),
   };
 }
 
@@ -614,6 +650,7 @@ export async function loadCoreDatabaseOnce(): Promise<SportsDatabase | null> {
     teamSnap,
     annSnap,
     awardSnap,
+    rainySnap,
   ] = await Promise.all([
     get(ref(db, `${PRIVATE_PATH}/config`)),
     get(ref(db, `${PRIVATE_PATH}/version`)),
@@ -627,6 +664,7 @@ export async function loadCoreDatabaseOnce(): Promise<SportsDatabase | null> {
     get(ref(db, `${PRIVATE_PATH}/serviceTeams`)),
     get(ref(db, `${PRIVATE_PATH}/handledAnnouncements`)),
     get(ref(db, `${PRIVATE_PATH}/awardedItems`)),
+    get(ref(db, `${PRIVATE_PATH}/rainyPlan`)),
   ]);
 
   if (!cfgSnap.exists()) return null;
@@ -643,6 +681,7 @@ export async function loadCoreDatabaseOnce(): Promise<SportsDatabase | null> {
     serviceTeams: teamSnap.val(),
     handledAnnouncements: annSnap.val(),
     awardedItems: awardSnap.val(),
+    rainyPlan: rainySnap.val(),
   });
 }
 
@@ -757,7 +796,8 @@ export type DbSectionKey =
   | 'archives'
   | 'auditLogs'
   | 'handledAnnouncements'
-  | 'awardedItems';
+  | 'awardedItems'
+  | 'rainyPlan';
 
 /**
  * 細粒度局部寫入（只寫入實際有變動的節點！）：
@@ -840,6 +880,9 @@ export async function writePartialDatabaseFirebase(
   if (setKeys.has('awardedItems')) {
     updates[`${PRIVATE_PATH}/awardedItems`] = stripUndefined(db.awardedItems || {});
   }
+  if (setKeys.has('rainyPlan')) {
+    updates[`${PRIVATE_PATH}/rainyPlan`] = serializeRainyPlan(db.rainyPlan);
+  }
 
   await update(ref(getFirebaseDb()), updates);
   return { ok: true, updatedAt: nowIso };
@@ -868,6 +911,7 @@ export async function writeFullDatabaseFirebase(
     [`${PRIVATE_PATH}/serviceTeams`]: stripUndefined(payload.serviceTeams || []),
     [`${PRIVATE_PATH}/handledAnnouncements`]: stripUndefined(payload.handledAnnouncements || {}),
     [`${PRIVATE_PATH}/awardedItems`]: stripUndefined(payload.awardedItems || {}),
+    [`${PRIVATE_PATH}/rainyPlan`]: serializeRainyPlan(payload.rainyPlan),
     [PUBLIC_PATH]: stripUndefined({
       enabled: publicEnabled,
       updatedAt: nowIso,
@@ -1098,6 +1142,41 @@ export function subscribeAwardedItems(
     awardRef,
     (snap) => {
       onData((snap.exists() ? snap.val() : {}) as NonNullable<SportsDatabase['awardedItems']>);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+/**
+ * 雨天小王子計時方案（僅管理員可寫入，全體登入老師可即時訂閱，僅 ~1 KB）
+ */
+export async function setRainyPlanActiveFirebase(active: boolean): Promise<void> {
+  await update(ref(getFirebaseDb()), {
+    [`${PRIVATE_PATH}/rainyPlan/active`]: Boolean(active),
+  });
+}
+
+export async function setRainyDecisionFirebase(
+  eventCode: string,
+  decision: RainyEventDecision | null
+): Promise<void> {
+  const safeKey = toRtdbKey(eventCode);
+  await update(ref(getFirebaseDb()), {
+    [`${PRIVATE_PATH}/rainyPlan/decisions/${safeKey}`]: decision
+      ? stripUndefined({ ...decision, eventCode })
+      : null,
+  });
+}
+
+export function subscribeRainyPlan(
+  onData: (plan: RainyPlanState) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const rainyRef = ref(getFirebaseDb(), `${PRIVATE_PATH}/rainyPlan`);
+  return onValue(
+    rainyRef,
+    (snap) => {
+      onData(parseRainyPlan(snap.exists() ? snap.val() : null));
     },
     (err) => onError?.(err)
   );

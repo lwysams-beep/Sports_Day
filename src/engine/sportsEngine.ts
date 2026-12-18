@@ -812,8 +812,51 @@ export function computeStandings(db: SportsDatabase): {
   winnersList: Array<LaneResult & { eventName: string; eventType: EventType }>;
   newRecordResults: Array<LaneResult & { eventName: string; oldRecord: string }>;
 } {
-  const eventMap = new Map(db.events.map((e) => [e.code, e]));
+  const rawEventMap = new Map(db.events.map((e) => [e.code, e]));
+  // 若「雨天小王子」將某徑賽初賽改為「以計時成績為決賽成績 (TIMED_FINAL)」，
+  // 自動以對應決賽的計分設定（1-8名班際/社際/個人分）即時計算該初賽的總分，且絕不重複計入原決賽。
+  const timedFinalHeatCodes = new Set<string>();
+  const cancelledFinalCodes = new Set<string>();
+  const eventMap = new Map<string, SportEvent>();
+  for (const ev of db.events) {
+    if (ev.round === 'HEAT' && db.rainyPlan?.decisions?.[ev.code]?.mode === 'TIMED_FINAL') {
+      timedFinalHeatCodes.add(ev.code);
+      if (ev.linkedFinalCode) cancelledFinalCodes.add(ev.linkedFinalCode);
+      const linkedFinal = ev.linkedFinalCode ? rawEventMap.get(ev.linkedFinalCode) : undefined;
+      eventMap.set(ev.code, {
+        ...ev,
+        round: 'DIRECT_FINAL',
+        classScore: linkedFinal ? linkedFinal.classScore : true,
+        houseScore: linkedFinal ? linkedFinal.houseScore : true,
+        selfScore: linkedFinal ? linkedFinal.selfScore : true,
+        doublePoints: linkedFinal ? linkedFinal.doublePoints : ev.doublePoints,
+      });
+    } else {
+      eventMap.set(ev.code, ev);
+    }
+  }
   const studentMap = new Map(db.students.map((s) => [s.id, s]));
+
+  let effectiveLaneResults = db.laneResults;
+  if (timedFinalHeatCodes.size > 0) {
+    const byTimedEv = new Map<string, LaneResult[]>();
+    const others: LaneResult[] = [];
+    for (const r of db.laneResults) {
+      if (cancelledFinalCodes.has(r.eventCode)) continue;
+      if (timedFinalHeatCodes.has(r.eventCode)) {
+        if (!byTimedEv.has(r.eventCode)) byTimedEv.set(r.eventCode, []);
+        byTimedEv.get(r.eventCode)!.push(r);
+      } else {
+        others.push(r);
+      }
+    }
+    const recalculatedTimed: LaneResult[] = [];
+    for (const [code, rows] of byTimedEv.entries()) {
+      const effEv = eventMap.get(code)!;
+      recalculatedTimed.push(...recalculateEventResults(effEv, rows, db.config));
+    }
+    effectiveLaneResults = [...others, ...recalculatedTimed];
+  }
 
   // 初始化所有已存在的班別
   const classMap = new Map<string, ClassStanding>();
@@ -857,7 +900,7 @@ export function computeStandings(db: SportsDatabase): {
   const winnersList: Array<LaneResult & { eventName: string; eventType: EventType }> = [];
   const newRecordResults: Array<LaneResult & { eventName: string; oldRecord: string }> = [];
 
-  for (const r of db.laneResults) {
+  for (const r of effectiveLaneResults) {
     const ev = eventMap.get(r.eventCode);
     if (!ev) continue;
     const isFinal = ev.round === 'FINAL' || ev.round === 'DIRECT_FINAL';

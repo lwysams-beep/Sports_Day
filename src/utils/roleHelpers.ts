@@ -1,4 +1,4 @@
-import type { EventType, LaneResult, ResultRole, SportEvent } from '../types.ts';
+import type { EventType, LaneResult, RainyPlanState, ResultRole, SportEvent } from '../types.ts';
 
 export const ADMIN_EMAILS = [
   'ckysams@bcklas.edu.hk',
@@ -19,6 +19,7 @@ export interface RoleMeta {
   desc: string;
   category: 'overview' | 'track' | 'field';
   needsRollCallBeforeEntry: boolean;
+  adminOnly?: boolean;
 }
 
 export const RESULT_ROLES: RoleMeta[] = [
@@ -45,6 +46,15 @@ export const RESULT_ROLES: RoleMeta[] = [
     desc: '接收司令台已公佈之單項得獎名單及班際／全場總冠軍，標記「已頒獎」與追蹤完成度',
     category: 'overview',
     needsRollCallBeforeEntry: false,
+  },
+  {
+    id: 'RAINY_PRINCE',
+    label: '雨天小王子',
+    shortLabel: '雨天小王子',
+    desc: '【管理員限定】啟用雨天計時方案，逐項決定徑賽初賽「晉級決賽」或「以初賽計時決出名次」',
+    category: 'overview',
+    needsRollCallBeforeEntry: false,
+    adminOnly: true,
   },
   {
     id: 'TRACK_START',
@@ -117,6 +127,8 @@ export function eventMatchesRole(ev: SportEvent, role: ResultRole): boolean {
     case 'OBSERVER':
     case 'AWARDS':
       return true;
+    case 'RAINY_PRINCE':
+      return ev.type === 'T';
     case 'TRACK_START':
     case 'TRACK_FINISH':
       return ev.type === 'T'; // 包含所有徑賽及接力賽
@@ -223,4 +235,45 @@ export function getHeatFinishStatus(heatRows: LaneResult[]): {
     anyRecorded: recorded > 0,
     allRecorded: expected > 0 ? recorded >= expected : heatRows.length > 0,
   };
+}
+
+/**
+ * 若某徑賽初賽項目經「雨天小王子」決定改為「以計時成績為決賽成績 (TIMED_FINAL)」，
+ * 回傳視同 DIRECT_FINAL 且繼承對應決賽計分規則的等效項目（1-8 名計分、班際／社際／個人分皆正確計算）。
+ */
+export function getEffectiveScoringEvent(
+  ev: SportEvent,
+  allEvents: SportEvent[],
+  rainyPlan?: RainyPlanState
+): SportEvent {
+  if (ev.round !== 'HEAT') return ev;
+  const decision = rainyPlan?.decisions?.[ev.code];
+  if (!decision || decision.mode !== 'TIMED_FINAL') return ev;
+
+  const linkedFinal = ev.linkedFinalCode
+    ? allEvents.find((e) => e.code === ev.linkedFinalCode)
+    : undefined;
+
+  return {
+    ...ev,
+    round: 'DIRECT_FINAL',
+    classScore: linkedFinal ? linkedFinal.classScore : true,
+    houseScore: linkedFinal ? linkedFinal.houseScore : true,
+    selfScore: linkedFinal ? linkedFinal.selfScore : true,
+    doublePoints: linkedFinal ? linkedFinal.doublePoints : ev.doublePoints,
+  };
+}
+
+/**
+ * 判斷某決賽項目是否已被「雨天小王子」取消（改由對應初賽計時決定名次）
+ */
+export function isFinalCancelledByRain(
+  ev: SportEvent,
+  allEvents: SportEvent[],
+  rainyPlan?: RainyPlanState
+): boolean {
+  if (ev.round !== 'FINAL' || !rainyPlan?.decisions) return false;
+  const linkedHeat = allEvents.find((e) => e.round === 'HEAT' && e.linkedFinalCode === ev.code);
+  if (!linkedHeat) return false;
+  return rainyPlan.decisions[linkedHeat.code]?.mode === 'TIMED_FINAL';
 }

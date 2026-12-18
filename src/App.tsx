@@ -24,7 +24,9 @@ import {
 import type {
   EntryRecord,
   LaneResult,
+  RainyDecisionMode,
   ResultRole,
+  SportEvent,
   SportsDatabase,
   StationPresence,
 } from './types.ts';
@@ -60,12 +62,15 @@ import {
   replaceEventResultsFirebase,
   setAwardedItemFirebase,
   setHandledAnnouncementFirebase,
+  setRainyDecisionFirebase,
+  setRainyPlanActiveFirebase,
   subscribeAwardedItems,
   subscribeFirebaseAuth,
   subscribeFirebaseConnection,
   subscribeHandledAnnouncements,
   subscribeLaneResultsIncremental,
   subscribeNewFinalEvents,
+  subscribeRainyPlan,
   subscribeSingleEventLanes,
   subscribeStationPresence,
   type DbSectionKey,
@@ -463,11 +468,34 @@ function TeacherApp() {
     return () => unsub();
   }, [auth?.authenticated, firebaseMode, mobileMode, page, selectedRole]);
 
-  // Firebase 模式：電腦版與手機版的「司令台／觀測員／頒獎／總覽主頁／冠軍總榜」皆啟用單項目增量實時訂閱 (onChildChanged)
+  // Firebase 模式：全體登入老師即時監聽「雨天小王子計時方案 (~1 KB)」
+  // 只要管理員開啟介入或決定單一項目為計時決賽，司令台／起點／終點／頒獎 1 秒內同步！
+  useEffect(() => {
+    if (!firebaseMode || !auth?.authenticated || !hasDb) return;
+    const unsub = subscribeRainyPlan(
+      (rainyPlan) => {
+        setDb((cur) => (cur ? { ...cur, rainyPlan } : cur));
+      },
+      (err) => console.error('[Firebase RTDB] 雨天方案訂閱錯誤:', err)
+    );
+    return () => unsub();
+  }, [auth?.authenticated, firebaseMode, hasDb]);
+
+  // 非管理員禁止停留在「雨天小王子」角色
+  useEffect(() => {
+    if (!isAdmin && selectedRole === 'RAINY_PRINCE') {
+      setSelectedRole(null);
+    }
+  }, [isAdmin, selectedRole]);
+
+  // Firebase 模式：電腦版與手機版的「司令台／觀測員／頒獎／雨天小王子／總覽主頁／冠軍總榜」皆啟用單項目增量實時訂閱 (onChildChanged)
   // 任何裝置一寫入成績，所有電腦版與手機版畫面 1 秒內同步更新，且只傳變動的單一項目（~3-5 KB）！
   useEffect(() => {
     const isOverviewRole =
-      selectedRole === 'COMMAND' || selectedRole === 'OBSERVER' || selectedRole === 'AWARDS';
+      selectedRole === 'COMMAND' ||
+      selectedRole === 'OBSERVER' ||
+      selectedRole === 'AWARDS' ||
+      selectedRole === 'RAINY_PRINCE';
     const isInResultsContext = mobileMode || page === 'results' || page === 'marshalling';
     const isBoardPage = !mobileMode && (page === 'dashboard' || page === 'championships');
     const shouldLiveSync = (isOverviewRole && isInResultsContext && overviewLiveSync) || isBoardPage;
@@ -624,6 +652,115 @@ function TeacherApp() {
     [firebaseMode, notify, operatorName]
   );
 
+  // 雨天小王子：切換總開關「啟用雨天計時方案」
+  const handleToggleRainyActive = useCallback(
+    (active: boolean) => {
+      if (!isAdmin) return;
+      setDb((prev) =>
+        prev
+          ? {
+              ...prev,
+              rainyPlan: {
+                active,
+                decisions: prev.rainyPlan?.decisions || {},
+              },
+            }
+          : prev
+      );
+      if (firebaseMode) {
+        void setRainyPlanActiveFirebase(active).catch((err) => {
+          setSaveErrorDetail((err as Error)?.message || String(err));
+          setSaveState('error');
+        });
+      } else {
+        updateDb((prev) => ({
+          ...prev,
+          rainyPlan: {
+            active,
+            decisions: prev.rainyPlan?.decisions || {},
+          },
+        }));
+      }
+      notify(
+        active
+          ? '☔ 已啟用雨天計時方案！司令台已顯示「(雨天小王子介入)」'
+          : '已關閉雨天計時方案，後續徑賽恢復正常流程'
+      );
+    },
+    [firebaseMode, isAdmin, notify]
+  );
+
+  // 雨天小王子：對單一徑賽初賽做出決定（「一鍵晉級決賽」或「以計時成績為決賽成績」）
+  const handleDecideRainyEvent = useCallback(
+    (
+      heatEvent: SportEvent,
+      mode: RainyDecisionMode,
+      heatRowsScored: LaneResult[],
+      finalCode: string | undefined,
+      finalRows: LaneResult[] | null
+    ) => {
+      if (!isAdmin) return;
+      const decision = {
+        eventCode: heatEvent.code,
+        mode,
+        decidedAt: new Date().toISOString(),
+        decidedBy: operatorName || '雨天小王子',
+      };
+
+      setDb((prev) => {
+        if (!prev) return prev;
+        let nextLanes = [
+          ...prev.laneResults.filter((r) => r.eventCode !== heatEvent.code),
+          ...heatRowsScored,
+        ];
+        if (finalCode && finalRows !== null) {
+          nextLanes = [...nextLanes.filter((r) => r.eventCode !== finalCode), ...finalRows];
+        }
+        return {
+          ...prev,
+          laneResults: nextLanes,
+          rainyPlan: {
+            active: Boolean(prev.rainyPlan?.active),
+            decisions: {
+              ...(prev.rainyPlan?.decisions || {}),
+              [heatEvent.code]: decision,
+            },
+          },
+        };
+      });
+
+      // 儲存初賽重算後的成績（計時決賽時含 1-8 名分數）與決賽名單（晉級或清空取回）
+      saveSingleEventResults(heatEvent.code, heatRowsScored);
+      if (finalCode && finalRows !== null) {
+        saveSingleEventResults(finalCode, finalRows);
+      }
+      if (firebaseMode) {
+        void setRainyDecisionFirebase(heatEvent.code, decision).catch((err) => {
+          setSaveErrorDetail((err as Error)?.message || String(err));
+          setSaveState('error');
+        });
+      } else {
+        updateDb((prev) => ({
+          ...prev,
+          rainyPlan: {
+            active: Boolean(prev.rainyPlan?.active),
+            decisions: {
+              ...(prev.rainyPlan?.decisions || {}),
+              [heatEvent.code]: decision,
+            },
+          },
+        }));
+      }
+
+      notify(
+        mode === 'TIMED_FINAL'
+          ? `🔵 「${heatEvent.name}」已改為計時決賽（1-8 名計分），已推送至司令台並取消原決賽！`
+          : `🟣 「${heatEvent.name}」已一鍵晉級至 ${finalCode || '決賽'}並推送至司令台！`
+      );
+    },
+    [firebaseMode, isAdmin, notify, operatorName]
+  );
+
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
@@ -743,6 +880,7 @@ function TeacherApp() {
         'auditLogs',
         'handledAnnouncements',
         'awardedItems',
+        'rainyPlan',
       ];
       for (const k of checkKeys) {
         if (updated[k] !== prev[k]) {
@@ -1207,6 +1345,7 @@ function TeacherApp() {
       <>
         <MobileEntryView
           db={db}
+          isAdmin={isAdmin}
           operatorName={operatorName}
           selectedRole={selectedRole}
           onSelectRole={setSelectedRole}
@@ -1216,6 +1355,8 @@ function TeacherApp() {
           onPatchEventRows={patchEventRows}
           onToggleAnnouncementHandled={handleToggleAnnouncementHandled}
           onToggleAwarded={handleToggleAwarded}
+          onToggleRainyActive={handleToggleRainyActive}
+          onDecideRainyEvent={handleDecideRainyEvent}
           stationPresence={stationPresence}
           presenceError={presenceError}
           overviewLiveSync={overviewLiveSync}
@@ -1546,6 +1687,8 @@ function TeacherApp() {
               onPatchEventRows={patchEventRows}
               onToggleAnnouncementHandled={handleToggleAnnouncementHandled}
               onToggleAwarded={handleToggleAwarded}
+              onToggleRainyActive={handleToggleRainyActive}
+              onDecideRainyEvent={handleDecideRainyEvent}
               stationPresence={stationPresence}
               presenceError={presenceError}
               overviewLiveSync={overviewLiveSync}

@@ -19,7 +19,14 @@ import {
   UserX,
   X,
 } from 'lucide-react';
-import type { LaneResult, ResultRole, SportsDatabase, StationPresence } from '../types.ts';
+import type {
+  LaneResult,
+  RainyDecisionMode,
+  ResultRole,
+  SportEvent,
+  SportsDatabase,
+  StationPresence,
+} from '../types.ts';
 import { downloadTextFile } from '../api.ts';
 import {
   advanceHeatsToFinal,
@@ -32,6 +39,7 @@ import {
   getHeatFinishStatus,
   getRoleMeta,
   getScoreCellColorClass,
+  isFinalCancelledByRain,
   isHeatRollCallDone,
 } from '../utils/roleHelpers.ts';
 import { RoleSelectorView } from '../components/RoleSelectorView.tsx';
@@ -39,6 +47,7 @@ import { ScoreKeypadModal } from '../components/ScoreKeypadModal.tsx';
 import { CommandDeskView } from '../components/CommandDeskView.tsx';
 import { ObserverView } from '../components/ObserverView.tsx';
 import { AwardsView } from '../components/AwardsView.tsx';
+import { RainyPrinceView } from '../components/RainyPrinceView.tsx';
 
 interface ResultsPageProps {
   db: SportsDatabase;
@@ -57,6 +66,14 @@ interface ResultsPageProps {
   ) => void;
   onToggleAnnouncementHandled: (key: string, handled: boolean) => void;
   onToggleAwarded: (key: string, awarded: boolean) => void;
+  onToggleRainyActive?: (active: boolean) => void;
+  onDecideRainyEvent?: (
+    heatEvent: SportEvent,
+    mode: RainyDecisionMode,
+    heatRowsScored: LaneResult[],
+    finalCode: string | undefined,
+    finalRows: LaneResult[] | null
+  ) => void;
   stationPresence?: StationPresence[];
   presenceError?: string | null;
   overviewLiveSync?: boolean;
@@ -91,6 +108,8 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
   onPatchEventRows,
   onToggleAnnouncementHandled,
   onToggleAwarded,
+  onToggleRainyActive,
+  onDecideRainyEvent,
   stationPresence = [],
   presenceError = null,
   overviewLiveSync = true,
@@ -142,7 +161,12 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
       onActiveEventChange?.(null);
       return;
     }
-    if (selectedRole === 'COMMAND' || selectedRole === 'OBSERVER' || selectedRole === 'AWARDS') {
+    if (
+      selectedRole === 'COMMAND' ||
+      selectedRole === 'OBSERVER' ||
+      selectedRole === 'AWARDS' ||
+      selectedRole === 'RAINY_PRINCE'
+    ) {
       onActiveEventChange?.(null);
       onRefreshAllLanes?.();
       return;
@@ -158,6 +182,7 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
       selectedRole !== 'COMMAND' &&
       selectedRole !== 'OBSERVER' &&
       selectedRole !== 'AWARDS' &&
+      selectedRole !== 'RAINY_PRINCE' &&
       selectedCode
     ) {
       onActiveEventChange?.(selectedCode);
@@ -471,11 +496,12 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
     onNotify(`已更新「${selectedEvent.name}」大會紀錄為 ${bestNew.record}！`);
   };
 
-  // ================= 畫面 0：尚未選擇角色 → 顯示 8 大崗位選單 =================
+  // ================= 畫面 0：尚未選擇角色 → 顯示崗位選單 =================
   if (!selectedRole) {
     return (
       <RoleSelectorView
         operatorName={operatorName}
+        isAdmin={isAdmin}
         onSelectRole={(role) => onSelectRole(role)}
       />
     );
@@ -561,8 +587,25 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
         />
       )}
 
+      {/* ================= 角色：雨天小王子（僅限管理員） ================= */}
+      {isAdmin && selectedRole === 'RAINY_PRINCE' && onToggleRainyActive && onDecideRainyEvent && (
+        <RainyPrinceView
+          db={db}
+          operatorName={operatorName}
+          liveSyncEnabled={overviewLiveSync}
+          onToggleLiveSync={onToggleOverviewLiveSync}
+          onToggleRainyActive={onToggleRainyActive}
+          onDecideRainyEvent={onDecideRainyEvent}
+          onRefreshAll={onRefreshAllLanes}
+          onNotify={onNotify}
+        />
+      )}
+
       {/* ================= 角色：徑項起點／徑項終點／跳遠／擲項 ================= */}
-      {selectedRole !== 'COMMAND' && selectedRole !== 'OBSERVER' && selectedRole !== 'AWARDS' && (
+      {selectedRole !== 'COMMAND' &&
+        selectedRole !== 'OBSERVER' &&
+        selectedRole !== 'AWARDS' &&
+        selectedRole !== 'RAINY_PRINCE' && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* 左側項目清單 */}
           <div className="lg:col-span-4 xl:col-span-3">
@@ -592,8 +635,13 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
                     const active = ev.code === selectedCode;
                     const isTrackRole =
                       selectedRole === 'TRACK_START' || selectedRole === 'TRACK_FINISH';
+                    const cancelledByRain = isFinalCancelledByRain(ev, db.events, db.rainyPlan);
                     const hasFinalListReady =
-                      isTrackRole && ev.round === 'FINAL' && total > 0 && !completed;
+                      isTrackRole &&
+                      ev.round === 'FINAL' &&
+                      total > 0 &&
+                      !completed &&
+                      !cancelledByRain;
                     const roundTag = ev.round === 'HEAT' ? '(初)' : '(決)';
 
                     return (
@@ -602,13 +650,15 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
                         type="button"
                         onClick={() => setSelectedCode(ev.code)}
                         className={`flex w-full flex-col rounded-xl border p-2.5 text-left transition ${
-                          hasFinalListReady
-                            ? active
-                              ? 'purple-pulse-card bg-purple-50/80'
-                              : 'purple-pulse-card bg-white hover:bg-purple-50/40'
-                            : active
-                              ? 'border-teal-500 bg-teal-50/70 ring-1 ring-teal-400'
-                              : 'border-slate-200 bg-white hover:border-teal-300 hover:bg-slate-50'
+                          cancelledByRain
+                            ? 'border-2 border-slate-300 bg-slate-100 text-slate-500'
+                            : hasFinalListReady
+                              ? active
+                                ? 'purple-pulse-card bg-purple-50/80'
+                                : 'purple-pulse-card bg-white hover:bg-purple-50/40'
+                              : active
+                                ? 'border-teal-500 bg-teal-50/70 ring-1 ring-teal-400'
+                                : 'border-slate-200 bg-white hover:border-teal-300 hover:bg-slate-50'
                         }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-1">
@@ -628,7 +678,11 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
                               </span>
                             )}
                           </div>
-                          {completed ? (
+                          {cancelledByRain ? (
+                            <span className="text-[10px] font-extrabold text-red-600">
+                              (以初賽計時決定名次)
+                            </span>
+                          ) : completed ? (
                             <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
                               已完成賽事
                             </span>

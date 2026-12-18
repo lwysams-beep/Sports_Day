@@ -20,7 +20,14 @@ import {
   UserX,
   WifiOff,
 } from 'lucide-react';
-import type { LaneResult, ResultRole, SportsDatabase, StationPresence } from '../types.ts';
+import type {
+  LaneResult,
+  RainyDecisionMode,
+  ResultRole,
+  SportEvent,
+  SportsDatabase,
+  StationPresence,
+} from '../types.ts';
 import { getBestFieldAttempt, recalculateEventResults } from '../engine/sportsEngine.ts';
 import {
   eventMatchesRole,
@@ -28,6 +35,7 @@ import {
   getHeatFinishStatus,
   getRoleMeta,
   getScoreCellColorClass,
+  isFinalCancelledByRain,
   isHeatRollCallDone,
 } from '../utils/roleHelpers.ts';
 import { RoleSelectorView } from '../components/RoleSelectorView.tsx';
@@ -35,9 +43,11 @@ import { ScoreKeypadModal } from '../components/ScoreKeypadModal.tsx';
 import { CommandDeskView } from '../components/CommandDeskView.tsx';
 import { ObserverView } from '../components/ObserverView.tsx';
 import { AwardsView } from '../components/AwardsView.tsx';
+import { RainyPrinceView } from '../components/RainyPrinceView.tsx';
 
 interface MobileEntryViewProps {
   db: SportsDatabase;
+  isAdmin?: boolean;
   operatorName: string;
   selectedRole: ResultRole | null;
   onSelectRole: (role: ResultRole | null) => void;
@@ -52,6 +62,14 @@ interface MobileEntryViewProps {
   ) => void;
   onToggleAnnouncementHandled: (key: string, handled: boolean) => void;
   onToggleAwarded: (key: string, awarded: boolean) => void;
+  onToggleRainyActive?: (active: boolean) => void;
+  onDecideRainyEvent?: (
+    heatEvent: SportEvent,
+    mode: RainyDecisionMode,
+    heatRowsScored: LaneResult[],
+    finalCode: string | undefined,
+    finalRows: LaneResult[] | null
+  ) => void;
   stationPresence?: StationPresence[];
   presenceError?: string | null;
   overviewLiveSync?: boolean;
@@ -65,6 +83,7 @@ interface MobileEntryViewProps {
 
 export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
   db,
+  isAdmin = false,
   operatorName,
   selectedRole,
   onSelectRole,
@@ -74,6 +93,8 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
   onPatchEventRows,
   onToggleAnnouncementHandled,
   onToggleAwarded,
+  onToggleRainyActive,
+  onDecideRainyEvent,
   stationPresence = [],
   presenceError = null,
   overviewLiveSync = true,
@@ -95,10 +116,15 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
   } | null>(null);
   const [rollCallPromptHeat, setRollCallPromptHeat] = useState<number | null>(null);
 
-  // 切換角色時重置選中項目；司令台／觀測員／頒獎刷新全場數據
+  // 切換角色時重置選中項目；司令台／觀測員／頒獎／雨天小王子刷新全場數據
   useEffect(() => {
     setSelectedCode(null);
-    if (selectedRole === 'COMMAND' || selectedRole === 'OBSERVER' || selectedRole === 'AWARDS') {
+    if (
+      selectedRole === 'COMMAND' ||
+      selectedRole === 'OBSERVER' ||
+      selectedRole === 'AWARDS' ||
+      selectedRole === 'RAINY_PRINCE'
+    ) {
       onActiveEventChange(null);
       onRefreshAllLanes?.();
     }
@@ -461,10 +487,11 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
       </header>
 
       <div className="mx-auto max-w-xl p-3">
-        {/* ================= 畫面 0：選擇 8 大崗位角色 ================= */}
+        {/* ================= 畫面 0：選擇崗位角色 ================= */}
         {!selectedRole ? (
           <RoleSelectorView
             operatorName={operatorName}
+            isAdmin={isAdmin}
             onSelectRole={(role) => onSelectRole(role)}
             compact
           />
@@ -494,6 +521,17 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
             onToggleLiveSync={onToggleOverviewLiveSync}
             onToggleAwarded={onToggleAwarded}
             onRefreshAll={onRefreshAllLanes}
+          />
+        ) : isAdmin && selectedRole === 'RAINY_PRINCE' && onToggleRainyActive && onDecideRainyEvent ? (
+          <RainyPrinceView
+            db={db}
+            operatorName={operatorName}
+            liveSyncEnabled={overviewLiveSync}
+            onToggleLiveSync={onToggleOverviewLiveSync}
+            onToggleRainyActive={onToggleRainyActive}
+            onDecideRainyEvent={onDecideRainyEvent}
+            onRefreshAll={onRefreshAllLanes}
+            onNotify={onNotify}
           />
         ) : !selectedEvent ? (
           /* ================= 畫面 A：該崗位項目清單 ================= */
@@ -527,8 +565,13 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
                 const pct = stat.total > 0 ? Math.round((curCount / stat.total) * 100) : 0;
                 const isTrackRole =
                   selectedRole === 'TRACK_START' || selectedRole === 'TRACK_FINISH';
+                const cancelledByRain = isFinalCancelledByRain(ev, db.events, db.rainyPlan);
                 const hasFinalListReady =
-                  isTrackRole && ev.round === 'FINAL' && stat.total > 0 && !stat.completed;
+                  isTrackRole &&
+                  ev.round === 'FINAL' &&
+                  stat.total > 0 &&
+                  !stat.completed &&
+                  !cancelledByRain;
                 const roundTag = ev.round === 'HEAT' ? '(初)' : '(決)';
 
                 return (
@@ -536,10 +579,12 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
                     key={ev.code}
                     type="button"
                     onClick={() => setSelectedCode(ev.code)}
-                    className={`flex w-full items-center justify-between gap-3 rounded-2xl border bg-white p-3.5 text-left shadow-xs active:scale-[0.99] ${
-                      hasFinalListReady
-                        ? 'purple-pulse-card bg-purple-50/30'
-                        : 'border-slate-200 active:border-teal-500'
+                    className={`flex w-full items-center justify-between gap-3 rounded-2xl border p-3.5 text-left shadow-xs active:scale-[0.99] ${
+                      cancelledByRain
+                        ? 'border-2 border-slate-300 bg-slate-100 text-slate-500'
+                        : hasFinalListReady
+                          ? 'purple-pulse-card bg-purple-50/30'
+                          : 'border-slate-200 bg-white active:border-teal-500'
                     }`}
                   >
                     <div className="min-w-0 flex-1">
@@ -560,7 +605,11 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
                             {roundTag}
                           </span>
                         )}
-                        {stat.completed ? (
+                        {cancelledByRain ? (
+                          <span className="text-[11px] font-extrabold text-red-600">
+                            (以初賽計時決定名次)
+                          </span>
+                        ) : stat.completed ? (
                           <span className="inline-flex items-center gap-0.5 rounded-md bg-emerald-100 px-1.5 py-0.5 text-[11px] font-bold text-emerald-800">
                             <Lock className="h-3 w-3" /> 已完成賽事
                           </span>

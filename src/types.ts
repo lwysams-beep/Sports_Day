@@ -183,12 +183,27 @@ export type ResultRole =
   | 'COMMAND'
   | 'OBSERVER'
   | 'AWARDS'
+  | 'RAINY_PRINCE'
   | 'TRACK_START'
   | 'TRACK_FINISH'
   | 'LONG_JUMP_M'
   | 'LONG_JUMP_F'
   | 'THROW_M'
   | 'THROW_F';
+
+export type RainyDecisionMode = 'FINAL' | 'TIMED_FINAL';
+
+export interface RainyEventDecision {
+  eventCode: string;
+  mode: RainyDecisionMode;
+  decidedAt: string;
+  decidedBy: string;
+}
+
+export interface RainyPlanState {
+  active: boolean;
+  decisions: Record<string, RainyEventDecision>; // keyed by heat eventCode
+}
 
 export interface HandledAnnouncementRecord {
   handledAt: string;
@@ -296,4 +311,5 @@ export interface SportsDatabase {
   auditLogs?: AuditLogEntry[]; // 成績錄入與修改審計日誌（保留最近 1000 筆）
   handledAnnouncements?: Record<string, HandledAnnouncementRecord>; // 司令台已處理公佈消息
   awardedItems?: Record<string, AwardedItemRecord>; // 頒獎組已頒獎記錄（獨立於司令台）
+  rainyPlan?: RainyPlanState; // 雨天小王子計時方案介入狀態
 }
