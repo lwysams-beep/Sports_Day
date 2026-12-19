@@ -185,11 +185,31 @@ export type ResultRole =
   | 'AWARDS'
   | 'RAINY_PRINCE'
   | 'TRACK_START'
+  | 'TRACK_AUTO_TIMING'
   | 'TRACK_FINISH'
   | 'LONG_JUMP_M'
   | 'LONG_JUMP_F'
   | 'THROW_M'
   | 'THROW_F';
+
+export interface AutoTimingEntry {
+  id: string;
+  timeSec: number; // 秒數（精確至 0.01s）
+  timeFormatted: string; // 例如 "12.34" 或 "01:04.37"
+  estimatedLane?: number; // 1..8（畫面上方第 1 線，下方第 8 線）
+  source: 'AUTO' | 'MANUAL_TAP' | 'VIDEO_PICK';
+  skipped?: boolean; // 終點名次組可略過誤觸時間
+}
+
+export interface AutoTimingHeatRecord {
+  key: string; // `${eventCode}__H${heatNum}`
+  eventCode: string;
+  heatNum: number;
+  entries: AutoTimingEntry[]; // 依時間快至慢排序
+  disableLaneWarning?: boolean; // iPad 端高度不足時可關閉線道位置檢查
+  updatedAt: string;
+  updatedBy: string;
+}
 
 export type RainyDecisionMode = 'FINAL' | 'TIMED_FINAL';
 
@@ -312,4 +332,5 @@ export interface SportsDatabase {
   handledAnnouncements?: Record<string, HandledAnnouncementRecord>; // 司令台已處理公佈消息
   awardedItems?: Record<string, AwardedItemRecord>; // 頒獎組已頒獎記錄（獨立於司令台）
   rainyPlan?: RainyPlanState; // 雨天小王子計時方案介入狀態
+  autoTiming?: Record<string, AutoTimingHeatRecord>; // iPad 徑項自動計時各組數據
 }

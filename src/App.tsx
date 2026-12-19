@@ -22,6 +22,7 @@ import {
   Users,
 } from 'lucide-react';
 import type {
+  AutoTimingHeatRecord,
   EntryRecord,
   LaneResult,
   RainyDecisionMode,
@@ -60,10 +61,12 @@ import {
   patchEventRowsFirebase,
   registerStationPresence,
   replaceEventResultsFirebase,
+  saveAutoTimingHeatFirebase,
   setAwardedItemFirebase,
   setHandledAnnouncementFirebase,
   setRainyDecisionFirebase,
   setRainyPlanActiveFirebase,
+  subscribeAutoTiming,
   subscribeAwardedItems,
   subscribeFirebaseAuth,
   subscribeFirebaseConnection,
@@ -345,6 +348,23 @@ function TeacherApp() {
         });
       },
       (err) => console.error('[Firebase RTDB] 新決賽名單訂閱錯誤:', err)
+    );
+    return () => unsub();
+  }, [auth?.authenticated, firebaseMode, hasDb, mobileMode, page, selectedRole]);
+
+  // Firebase 模式：徑項自動計時 (iPad) 與徑項終點名次即時同步各組自動計時數據（極輕量 ~1 KB）
+  useEffect(() => {
+    const isAutoTimingRole =
+      selectedRole === 'TRACK_AUTO_TIMING' || selectedRole === 'TRACK_FINISH';
+    const isInResultsContext = mobileMode || page === 'results' || page === 'marshalling';
+    if (!firebaseMode || !auth?.authenticated || !hasDb || !isAutoTimingRole || !isInResultsContext) {
+      return;
+    }
+    const unsub = subscribeAutoTiming(
+      (autoMap) => {
+        setDb((cur) => (cur ? { ...cur, autoTiming: autoMap } : cur));
+      },
+      (err) => console.error('[Firebase RTDB] 自動計時同步錯誤:', err)
     );
     return () => unsub();
   }, [auth?.authenticated, firebaseMode, hasDb, mobileMode, page, selectedRole]);
@@ -761,6 +781,41 @@ function TeacherApp() {
     [firebaseMode, isAdmin, notify, operatorName]
   );
 
+  // iPad 徑項自動計時：儲存單一組衝線時間並即時推給「徑項 (終點名次)」
+  const handleSaveAutoTiming = useCallback(
+    async (record: AutoTimingHeatRecord) => {
+      setDb((prev) =>
+        prev
+          ? {
+              ...prev,
+              autoTiming: {
+                ...(prev.autoTiming || {}),
+                [record.key]: record,
+              },
+            }
+          : prev
+      );
+      if (firebaseMode) {
+        try {
+          await saveAutoTimingHeatFirebase(record);
+        } catch (err) {
+          setSaveErrorDetail((err as Error)?.message || String(err));
+          setSaveState('error');
+        }
+      } else {
+        updateDb((prev) => ({
+          ...prev,
+          autoTiming: {
+            ...(prev.autoTiming || {}),
+            [record.key]: record,
+          },
+        }));
+      }
+      notify(`已送出自動計時數據（共 ${record.entries.length} 筆）至終點名次組`);
+    },
+    [firebaseMode, notify]
+  );
+
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
@@ -881,6 +936,7 @@ function TeacherApp() {
         'handledAnnouncements',
         'awardedItems',
         'rainyPlan',
+        'autoTiming',
       ];
       for (const k of checkKeys) {
         if (updated[k] !== prev[k]) {
@@ -1357,6 +1413,7 @@ function TeacherApp() {
           onToggleAwarded={handleToggleAwarded}
           onToggleRainyActive={handleToggleRainyActive}
           onDecideRainyEvent={handleDecideRainyEvent}
+          onSaveAutoTiming={handleSaveAutoTiming}
           stationPresence={stationPresence}
           presenceError={presenceError}
           overviewLiveSync={overviewLiveSync}
@@ -1689,6 +1746,7 @@ function TeacherApp() {
               onToggleAwarded={handleToggleAwarded}
               onToggleRainyActive={handleToggleRainyActive}
               onDecideRainyEvent={handleDecideRainyEvent}
+              onSaveAutoTiming={handleSaveAutoTiming}
               stationPresence={stationPresence}
               presenceError={presenceError}
               overviewLiveSync={overviewLiveSync}

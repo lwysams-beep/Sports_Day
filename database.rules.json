@@ -53,6 +53,11 @@
             ".write": "auth != null"
           }
         },
+        "autoTiming": {
+          "$heatKey": {
+            ".write": "auth != null"
+          }
+        },
         "presence": {
           "$sessionId": {
             ".write": "auth != null"

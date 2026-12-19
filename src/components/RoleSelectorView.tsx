@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Activity,
   Award,
+  Camera,
   ClipboardCheck,
   CloudRain,
   Flag,
@@ -26,6 +27,7 @@ const ROLE_ICON_MAP: Record<ResultRole, React.ElementType> = {
   AWARDS: Award,
   RAINY_PRINCE: CloudRain,
   TRACK_START: ClipboardCheck,
+  TRACK_AUTO_TIMING: Camera,
   TRACK_FINISH: Timer,
   LONG_JUMP_M: Ruler,
   LONG_JUMP_F: Ruler,
@@ -39,6 +41,7 @@ const ROLE_STYLE_MAP: Record<ResultRole, string> = {
   AWARDS: 'bg-yellow-500 text-slate-950',
   RAINY_PRINCE: 'bg-blue-600 text-white',
   TRACK_START: 'bg-sky-600 text-white',
+  TRACK_AUTO_TIMING: 'bg-slate-800 text-amber-300',
   TRACK_FINISH: 'bg-emerald-600 text-white',
   LONG_JUMP_M: 'bg-indigo-600 text-white',
   LONG_JUMP_F: 'bg-pink-600 text-white',

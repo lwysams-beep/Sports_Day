@@ -21,6 +21,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import type {
+  AutoTimingHeatRecord,
   LaneResult,
   RainyDecisionMode,
   ResultRole,
@@ -37,6 +38,7 @@ import {
   getScoreCellColorClass,
   isFinalCancelledByRain,
   isHeatRollCallDone,
+  makeAutoTimingKey,
 } from '../utils/roleHelpers.ts';
 import { RoleSelectorView } from '../components/RoleSelectorView.tsx';
 import { ScoreKeypadModal } from '../components/ScoreKeypadModal.tsx';
@@ -44,6 +46,8 @@ import { CommandDeskView } from '../components/CommandDeskView.tsx';
 import { ObserverView } from '../components/ObserverView.tsx';
 import { AwardsView } from '../components/AwardsView.tsx';
 import { RainyPrinceView } from '../components/RainyPrinceView.tsx';
+import { AutoTimingView } from '../components/AutoTimingView.tsx';
+import { FinishRankingPanel } from '../components/FinishRankingPanel.tsx';
 
 interface MobileEntryViewProps {
   db: SportsDatabase;
@@ -70,6 +74,7 @@ interface MobileEntryViewProps {
     finalCode: string | undefined,
     finalRows: LaneResult[] | null
   ) => void;
+  onSaveAutoTiming?: (record: AutoTimingHeatRecord) => Promise<void> | void;
   stationPresence?: StationPresence[];
   presenceError?: string | null;
   overviewLiveSync?: boolean;
@@ -95,6 +100,7 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
   onToggleAwarded,
   onToggleRainyActive,
   onDecideRainyEvent,
+  onSaveAutoTiming,
   stationPresence = [],
   presenceError = null,
   overviewLiveSync = true,
@@ -109,6 +115,7 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
   const [search, setSearch] = useState('');
   const [activeHeat, setActiveHeat] = useState<number>(1);
   const [showCompletedHeats, setShowCompletedHeats] = useState(false);
+  const [finishInputMode, setFinishInputMode] = useState<'rank' | 'manual'>('rank');
 
   const [keypadTarget, setKeypadTarget] = useState<{
     row: LaneResult;
@@ -533,6 +540,12 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
             onRefreshAll={onRefreshAllLanes}
             onNotify={onNotify}
           />
+        ) : selectedRole === 'TRACK_AUTO_TIMING' && onSaveAutoTiming ? (
+          <AutoTimingView
+            db={db}
+            operatorName={operatorName}
+            onSaveAutoTiming={onSaveAutoTiming}
+          />
         ) : !selectedEvent ? (
           /* ================= 畫面 A：該崗位項目清單 ================= */
           <div className="space-y-3">
@@ -800,8 +813,65 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
                         )}
                     </div>
 
-                    {/* 學生卡片列表 */}
-                    {heatRows.map((row) => {
+                    {/* 徑項 (終點名次)：一鍵切換「依序點名次捉人」↔「傳統手動輸入」 */}
+                    {selectedRole === 'TRACK_FINISH' && (
+                      <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-white p-1.5 shadow-xs ring-1 ring-slate-200">
+                        <button
+                          type="button"
+                          onClick={() => setFinishInputMode('rank')}
+                          className={`rounded-xl py-2 text-xs font-extrabold transition ${
+                            finishInputMode === 'rank'
+                              ? 'bg-teal-600 text-white shadow-xs'
+                              : 'text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          ⚡ 依序點名次捉人
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFinishInputMode('manual')}
+                          className={`rounded-xl py-2 text-xs font-extrabold transition ${
+                            finishInputMode === 'manual'
+                              ? 'bg-teal-600 text-white shadow-xs'
+                              : 'text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          ⌨️ 傳統手動輸入
+                        </button>
+                      </div>
+                    )}
+
+                    {/* 依序點名次模式（整合 iPad 自動計時與後備修正） */}
+                    {selectedRole === 'TRACK_FINISH' && finishInputMode === 'rank' ? (
+                      <FinishRankingPanel
+                        event={selectedEvent}
+                        heatNum={heatNum}
+                        heatRows={heatRows}
+                        autoTimingRecord={
+                          db.autoTiming?.[makeAutoTimingKey(selectedEvent.code, heatNum)]
+                        }
+                        onApplyHeatUpdates={(updates) => {
+                          const map = new Map(updates.map((u) => [u.rowId, u]));
+                          applyRowPatches(
+                            updates.map((u) => u.rowId),
+                            (rows) =>
+                              rows.map((r) => {
+                                const patch = map.get(r.id);
+                                if (!patch) return r;
+                                return {
+                                  ...r,
+                                  checkedIn: patch.status === 'OK' ? true : r.checkedIn,
+                                  record: patch.record,
+                                  status: patch.status,
+                                };
+                              })
+                          );
+                        }}
+                        onOpenManualKeypad={(row) => handleOpenScoreKeypad(row, heatRows)}
+                      />
+                    ) : (
+                      /* 學生卡片列表（傳統模式／起點／田賽） */
+                      heatRows.map((row) => {
                       const isAbsent = row.status === 'ABS' || row.status === 'DNS';
                       const attempts = row.attempts || ['', '', ''];
                       return (
@@ -938,7 +1008,8 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
                             ))}
                         </div>
                       );
-                    })}
+                    })
+                    )}
 
                     {/* 底部「完成記錄」大按鈕 → 隱藏本組並自動跳轉下一組（徑項起點不顯示，避免提前隱藏導致終點無法錄入） */}
                     {!isEventCompleted && selectedRole !== 'TRACK_START' && (

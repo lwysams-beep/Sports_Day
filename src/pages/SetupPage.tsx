@@ -781,6 +781,7 @@ export const SetupPage: React.FC<SetupPageProps> = ({
                     handledAnnouncements: {},
                     awardedItems: {},
                     rainyPlan: { active: false, decisions: {} },
+                    autoTiming: {},
                     auditLogs: [],
                   };
                 });

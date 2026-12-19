@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AutoTimingHeatRecord,
   LaneResult,
   RainyDecisionMode,
   ResultRole,
@@ -41,6 +42,7 @@ import {
   getScoreCellColorClass,
   isFinalCancelledByRain,
   isHeatRollCallDone,
+  makeAutoTimingKey,
 } from '../utils/roleHelpers.ts';
 import { RoleSelectorView } from '../components/RoleSelectorView.tsx';
 import { ScoreKeypadModal } from '../components/ScoreKeypadModal.tsx';
@@ -48,6 +50,8 @@ import { CommandDeskView } from '../components/CommandDeskView.tsx';
 import { ObserverView } from '../components/ObserverView.tsx';
 import { AwardsView } from '../components/AwardsView.tsx';
 import { RainyPrinceView } from '../components/RainyPrinceView.tsx';
+import { AutoTimingView } from '../components/AutoTimingView.tsx';
+import { FinishRankingPanel } from '../components/FinishRankingPanel.tsx';
 
 interface ResultsPageProps {
   db: SportsDatabase;
@@ -74,6 +78,7 @@ interface ResultsPageProps {
     finalCode: string | undefined,
     finalRows: LaneResult[] | null
   ) => void;
+  onSaveAutoTiming?: (record: AutoTimingHeatRecord) => Promise<void> | void;
   stationPresence?: StationPresence[];
   presenceError?: string | null;
   overviewLiveSync?: boolean;
@@ -110,6 +115,7 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
   onToggleAwarded,
   onToggleRainyActive,
   onDecideRainyEvent,
+  onSaveAutoTiming,
   stationPresence = [],
   presenceError = null,
   overviewLiveSync = true,
@@ -141,6 +147,7 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
 
   const [selectedCode, setSelectedCode] = useState<string>('');
   const [showCompletedHeats, setShowCompletedHeats] = useState(false);
+  const [finishInputMode, setFinishInputMode] = useState<'rank' | 'manual'>('rank');
   const [showAuditModal, setShowAuditModal] = useState(false);
   const [auditSearch, setAuditSearch] = useState('');
   const [auditTeacherFilter, setAuditTeacherFilter] = useState('ALL');
@@ -601,11 +608,21 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
         />
       )}
 
-      {/* ================= 角色：徑項起點／徑項終點／跳遠／擲項 ================= */}
+      {/* ================= 角色：徑項 (自動計時) — iPad 相機站 ================= */}
+      {selectedRole === 'TRACK_AUTO_TIMING' && onSaveAutoTiming && (
+        <AutoTimingView
+          db={db}
+          operatorName={operatorName}
+          onSaveAutoTiming={onSaveAutoTiming}
+        />
+      )}
+
+      {/* ================= 角色：徑項起點／徑項終點名次／跳遠／擲項 ================= */}
       {selectedRole !== 'COMMAND' &&
         selectedRole !== 'OBSERVER' &&
         selectedRole !== 'AWARDS' &&
-        selectedRole !== 'RAINY_PRINCE' && (
+        selectedRole !== 'RAINY_PRINCE' &&
+        selectedRole !== 'TRACK_AUTO_TIMING' && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* 左側項目清單 */}
           <div className="lg:col-span-4 xl:col-span-3">
@@ -933,8 +950,71 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
                             </div>
                           </div>
 
-                          {/* 組別名單與輸入表格 */}
-                          <div className="overflow-x-auto">
+                          {/* 徑項 (終點名次)：一鍵切換「依序點名次捉人」↔「傳統手動輸入」 */}
+                          {selectedRole === 'TRACK_FINISH' && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-4 py-2">
+                              <div className="inline-flex gap-1.5 rounded-xl bg-white p-1 ring-1 ring-slate-200">
+                                <button
+                                  type="button"
+                                  onClick={() => setFinishInputMode('rank')}
+                                  className={`rounded-lg px-3 py-1 text-xs font-extrabold transition ${
+                                    finishInputMode === 'rank'
+                                      ? 'bg-teal-600 text-white'
+                                      : 'text-slate-600 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  ⚡ 依序點名次捉人
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setFinishInputMode('manual')}
+                                  className={`rounded-lg px-3 py-1 text-xs font-extrabold transition ${
+                                    finishInputMode === 'manual'
+                                      ? 'bg-teal-600 text-white'
+                                      : 'text-slate-600 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  ⌨️ 傳統手動輸入
+                                </button>
+                              </div>
+                              <span className="text-[11px] text-slate-500">
+                                支援接收 iPad「徑項 (自動計時)」時間與線道異常警告
+                              </span>
+                            </div>
+                          )}
+
+                          {/* 組別名單與輸入表格（或依序點名次面板） */}
+                          {selectedRole === 'TRACK_FINISH' && finishInputMode === 'rank' ? (
+                            <div className="p-4">
+                              <FinishRankingPanel
+                                event={selectedEvent}
+                                heatNum={heatNum}
+                                heatRows={heatRows}
+                                autoTimingRecord={
+                                  db.autoTiming?.[makeAutoTimingKey(selectedEvent.code, heatNum)]
+                                }
+                                onApplyHeatUpdates={(updates) => {
+                                  const map = new Map(updates.map((u) => [u.rowId, u]));
+                                  applyRowPatches(
+                                    updates.map((u) => u.rowId),
+                                    (rows) =>
+                                      rows.map((r) => {
+                                        const patch = map.get(r.id);
+                                        if (!patch) return r;
+                                        return {
+                                          ...r,
+                                          checkedIn: patch.status === 'OK' ? true : r.checkedIn,
+                                          record: patch.record,
+                                          status: patch.status,
+                                        };
+                                      })
+                                  );
+                                }}
+                                onOpenManualKeypad={(row) => handleOpenScoreKeypad(row, heatRows)}
+                              />
+                            </div>
+                          ) : (
+                            <div className="overflow-x-auto">
                             <table className="w-full text-left text-sm">
                               <thead>
                                 <tr className="border-b border-slate-100 bg-slate-50 text-xs text-slate-500">
@@ -1113,9 +1193,10 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
                                     </tr>
                                   );
                                 })}
-                              </tbody>
-                            </table>
-                          </div>
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
                         </div>
                       );
                     })}

@@ -65,10 +65,18 @@ export const RESULT_ROLES: RoleMeta[] = [
     needsRollCallBeforeEntry: false,
   },
   {
+    id: 'TRACK_AUTO_TIMING',
+    label: '徑項 (自動計時)',
+    shortLabel: '自動計時',
+    desc: 'iPad 終點相機自動計時：手動拉終點線、鳴槍 7 秒後自動錄影偵測衝線，支援慢鏡補點與手動拍錶',
+    category: 'track',
+    needsRollCallBeforeEntry: false,
+  },
+  {
     id: 'TRACK_FINISH',
-    label: '徑項 (終點)',
-    shortLabel: '徑項終點',
-    desc: '錄入徑賽及接力時間成績；起點標記缺席者自動灰階（手動補錄會彈出警告）',
+    label: '徑項 (終點名次)',
+    shortLabel: '終點名次',
+    desc: '依學生衝線名次依次點選捉人，自動套入 iPad 計時時間與線道異常警告；亦可隨時切回傳統手動輸入',
     category: 'track',
     needsRollCallBeforeEntry: false,
   },
@@ -130,6 +138,7 @@ export function eventMatchesRole(ev: SportEvent, role: ResultRole): boolean {
     case 'RAINY_PRINCE':
       return ev.type === 'T';
     case 'TRACK_START':
+    case 'TRACK_AUTO_TIMING':
     case 'TRACK_FINISH':
       return ev.type === 'T'; // 包含所有徑賽及接力賽
     case 'LONG_JUMP_M':
@@ -276,4 +285,25 @@ export function isFinalCancelledByRain(
   const linkedHeat = allEvents.find((e) => e.round === 'HEAT' && e.linkedFinalCode === ev.code);
   if (!linkedHeat) return false;
   return rainyPlan.decisions[linkedHeat.code]?.mode === 'TIMED_FINAL';
+}
+
+/**
+ * 將秒數格式化為徑賽／接力時間字串（精確至 0.01 秒）
+ * - 接力賽或 >= 60 秒：格式化為 MM:SS.cc（例：01:04.37）
+ * - 一般短跑：格式化為 SS.cc（例：12.34）
+ */
+export function formatSecondsToTrackTime(sec: number, isRelay = false): string {
+  const safe = Math.max(0, Number.isFinite(sec) ? sec : 0);
+  const totalCs = Math.round(safe * 100);
+  const mins = Math.floor(totalCs / 6000);
+  const secs = Math.floor((totalCs % 6000) / 100);
+  const cs = totalCs % 100;
+  if (isRelay || mins > 0) {
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+  }
+  return `${secs}.${String(cs).padStart(2, '0')}`;
+}
+
+export function makeAutoTimingKey(eventCode: string, heatNum: number): string {
+  return `${eventCode}__H${heatNum}`;
 }

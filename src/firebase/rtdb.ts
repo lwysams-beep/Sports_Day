@@ -19,6 +19,8 @@ import {
 } from 'firebase/auth';
 import type {
   AuditLogEntry,
+  AutoTimingEntry,
+  AutoTimingHeatRecord,
   EntryRecord,
   LaneResult,
   RainyEventDecision,
@@ -338,6 +340,36 @@ function serializeRainyPlan(plan?: RainyPlanState) {
   });
 }
 
+function parseAutoTiming(raw: unknown): Record<string, AutoTimingHeatRecord> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, AutoTimingHeatRecord> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, AutoTimingHeatRecord>)) {
+    if (!v || typeof v !== 'object') continue;
+    const key = v.key || k;
+    out[key] = {
+      ...v,
+      key,
+      entries: fromRtdbCollection<AutoTimingEntry>(
+        v.entries as AutoTimingEntry[] | Record<string, AutoTimingEntry>
+      ),
+    };
+  }
+  return out;
+}
+
+function serializeAutoTiming(map?: Record<string, AutoTimingHeatRecord>) {
+  const safe: Record<string, AutoTimingHeatRecord> = {};
+  for (const [key, rec] of Object.entries(map || {})) {
+    if (!rec) continue;
+    safe[toRtdbKey(key)] = stripUndefined({
+      ...rec,
+      key,
+      entries: rec.entries || [],
+    });
+  }
+  return safe;
+}
+
 function parsePrivateSnapshot(raw: Record<string, unknown> | null): SportsDatabase | null {
   if (!raw || !raw.config) return null;
   const rawConfig = raw.config as Partial<SchoolConfig>;
@@ -427,6 +459,7 @@ function parsePrivateSnapshot(raw: Record<string, unknown> | null): SportsDataba
     handledAnnouncements: (raw.handledAnnouncements || {}) as SportsDatabase['handledAnnouncements'],
     awardedItems: (raw.awardedItems || {}) as SportsDatabase['awardedItems'],
     rainyPlan: parseRainyPlan(raw.rainyPlan),
+    autoTiming: parseAutoTiming(raw.autoTiming),
   };
 }
 
@@ -651,6 +684,7 @@ export async function loadCoreDatabaseOnce(): Promise<SportsDatabase | null> {
     annSnap,
     awardSnap,
     rainySnap,
+    autoTimingSnap,
   ] = await Promise.all([
     get(ref(db, `${PRIVATE_PATH}/config`)),
     get(ref(db, `${PRIVATE_PATH}/version`)),
@@ -665,6 +699,7 @@ export async function loadCoreDatabaseOnce(): Promise<SportsDatabase | null> {
     get(ref(db, `${PRIVATE_PATH}/handledAnnouncements`)),
     get(ref(db, `${PRIVATE_PATH}/awardedItems`)),
     get(ref(db, `${PRIVATE_PATH}/rainyPlan`)),
+    get(ref(db, `${PRIVATE_PATH}/autoTiming`)),
   ]);
 
   if (!cfgSnap.exists()) return null;
@@ -682,6 +717,7 @@ export async function loadCoreDatabaseOnce(): Promise<SportsDatabase | null> {
     handledAnnouncements: annSnap.val(),
     awardedItems: awardSnap.val(),
     rainyPlan: rainySnap.val(),
+    autoTiming: autoTimingSnap.val(),
   });
 }
 
@@ -797,7 +833,8 @@ export type DbSectionKey =
   | 'auditLogs'
   | 'handledAnnouncements'
   | 'awardedItems'
-  | 'rainyPlan';
+  | 'rainyPlan'
+  | 'autoTiming';
 
 /**
  * 細粒度局部寫入（只寫入實際有變動的節點！）：
@@ -882,6 +919,9 @@ export async function writePartialDatabaseFirebase(
   }
   if (setKeys.has('rainyPlan')) {
     updates[`${PRIVATE_PATH}/rainyPlan`] = serializeRainyPlan(db.rainyPlan);
+  }
+  if (setKeys.has('autoTiming')) {
+    updates[`${PRIVATE_PATH}/autoTiming`] = serializeAutoTiming(db.autoTiming);
   }
 
   await update(ref(getFirebaseDb()), updates);
@@ -1391,4 +1431,39 @@ export function subscribeNewFinalEvents(
     unsubChange();
     unsubRemove();
   };
+}
+
+/**
+ * 寫入單一組（Heat）的 iPad 自動計時結果至 RTDB（極輕量 ~0.5 KB），
+ * 讓「徑項 (終點名次)」手機即時收到該組衝線時間序列。
+ */
+export async function saveAutoTimingHeatFirebase(
+  record: AutoTimingHeatRecord
+): Promise<{ ok: boolean; updatedAt: string }> {
+  const nowIso = new Date().toISOString();
+  const safeKey = toRtdbKey(record.key);
+  const payload = stripUndefined({
+    ...record,
+    updatedAt: nowIso,
+    entries: record.entries || [],
+  });
+  await set(ref(getFirebaseDb(), `${PRIVATE_PATH}/autoTiming/${safeKey}`), payload);
+  return { ok: true, updatedAt: nowIso };
+}
+
+/**
+ * 即時監聽 iPad 自動計時數據（供「徑項 (自動計時)」與「徑項 (終點名次)」即時同步）
+ */
+export function subscribeAutoTiming(
+  onData: (map: Record<string, AutoTimingHeatRecord>) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const autoRef = ref(getFirebaseDb(), `${PRIVATE_PATH}/autoTiming`);
+  return onValue(
+    autoRef,
+    (snap) => {
+      onData(parseAutoTiming(snap.exists() ? snap.val() : {}));
+    },
+    (err) => onError?.(err)
+  );
 }
