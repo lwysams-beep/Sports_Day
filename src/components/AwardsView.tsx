@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Award,
   CheckCircle2,
+  ChevronRight,
   Eye,
   EyeOff,
   Flame,
@@ -14,6 +15,7 @@ import {
 import type { LaneResult, SportEvent, SportsDatabase } from '../types.ts';
 import { computeStandings } from '../engine/sportsEngine.ts';
 import { isFinalCancelledByRain } from '../utils/roleHelpers.ts';
+import { ClassScoreBreakdownModal } from './ClassScoreBreakdownModal.tsx';
 
 interface AwardsViewProps {
   db: SportsDatabase;
@@ -40,10 +42,11 @@ interface EventAwardCard {
 
 interface GroupAwardCard {
   awardKey: string;
-  category: 'LEVEL_CLASS' | 'OVERALL_CLASS' | 'HOUSE' | 'INDIVIDUAL';
+  category: 'LEVEL_CLASS';
   badge: string;
   title: string;
   rows: Array<{
+    className: string;
     rankLabel: string;
     name: string;
     detail: string;
@@ -61,6 +64,7 @@ export const AwardsView: React.FC<AwardsViewProps> = ({
   const [tab, setTab] = useState<'events' | 'class'>('events');
   const [statusFilter, setStatusFilter] = useState<'pending' | 'awarded' | 'all'>('pending');
   const [showUnreleased, setShowUnreleased] = useState(false);
+  const [inspectClassName, setInspectClassName] = useState<string | null>(null);
 
   const progMap = useMemo(
     () => new Map(db.programme.map((p) => [p.eventCode, p])),
@@ -147,101 +151,36 @@ export const AwardsView: React.FC<AwardsViewProps> = ({
     return true;
   });
 
-  // ================= Tab 2：班際／全場總冠軍頒獎卡片（參考冠軍總榜） =================
+  // ================= Tab 2：各年級班際總冠軍頒獎卡片（只保留各級班際，點按班別可看得分明細） =================
   const standings = useMemo(() => computeStandings(db), [db]);
 
   const groupAwardCards = useMemo<GroupAwardCard[]>(() => {
     const list: GroupAwardCard[] = [];
 
-    // 1. 各年級班際前三名
+    // 只保留各年級班際總冠軍（移除全場總冠軍、社際總冠軍與個人全場冠軍）
     const levels = Object.keys(standings.classByLevel).sort();
     for (const lvl of levels) {
-      const top3 = (standings.classByLevel[lvl] || [])
-        .filter((c) => c.totalScore > 0 || c.gold > 0 || c.silver > 0 || c.bronze > 0)
-        .slice(0, 3);
-      if (top3.length === 0) continue;
+      const ranked = (standings.classByLevel[lvl] || []).filter(
+        (c) => c.totalScore > 0 || c.gold > 0 || c.silver > 0 || c.bronze > 0
+      );
+      if (ranked.length === 0) continue;
       list.push({
         awardKey: `award_class_level__${lvl}`,
         category: 'LEVEL_CLASS',
-        badge: '🏫 班際級別獎',
+        badge: '🏫 班際總冠軍',
         title: `${lvl} 班際總冠軍`,
-        rows: top3.map((c, i) => ({
-          rankLabel: i === 0 ? '🥇 冠軍' : i === 1 ? '🥈 亞軍' : '🥉 季軍',
+        rows: ranked.map((c, i) => ({
+          className: c.className,
+          rankLabel: i === 0 ? '🥇 冠軍' : i === 1 ? '🥈 亞軍' : i === 2 ? '🥉 季軍' : `第 ${i + 1} 名`,
           name: `${c.className} 班`,
           detail: `🥇${c.gold} 🥈${c.silver} 🥉${c.bronze}`,
           scoreLabel: `${c.totalScore} 分`,
-        })),
-      });
-    }
-
-    // 2. 全場班際總冠軍
-    const overallClassTop3 = standings.classStandings
-      .filter((c) => c.totalScore > 0)
-      .slice(0, 3);
-    if (overallClassTop3.length > 0) {
-      list.push({
-        awardKey: 'award_class_overall',
-        category: 'OVERALL_CLASS',
-        badge: '🏆 全場總冠軍',
-        title: '全場班際總冠軍',
-        rows: overallClassTop3.map((c, i) => ({
-          rankLabel: i === 0 ? '🥇 總冠軍' : i === 1 ? '🥈 總亞軍' : '🥉 總季軍',
-          name: `${c.className} 班`,
-          detail: `🥇${c.gold} 🥈${c.silver} 🥉${c.bronze}`,
-          scoreLabel: `${c.totalScore} 分`,
-        })),
-      });
-    }
-
-    // 3. 社際總冠軍（若系統有啟用社際計分）
-    if (db.config.championshipMode !== 'class') {
-      const houseTop = standings.houseStandings.filter((h) => h.totalScore > 0);
-      if (houseTop.length > 0) {
-        list.push({
-          awardKey: 'award_house_overall',
-          category: 'HOUSE',
-          badge: '🚩 社際總冠軍',
-          title: '全場社際總冠軍',
-          rows: houseTop.map((h, i) => ({
-            rankLabel: i === 0 ? '🥇 冠軍' : i === 1 ? '🥈 亞軍' : i === 2 ? '🥉 季軍' : `第${i + 1}名`,
-            name: h.houseName,
-            detail: `男 ${h.boysScore} / 女 ${h.girlsScore} · 🥇${h.gold}`,
-            scoreLabel: `${h.totalScore} 分`,
-          })),
-        });
-      }
-    }
-
-    // 4. 各組男女個人全場冠軍
-    const gradeLabels = new Map(db.config.gradeDefinitions.map((g) => [g.code, g.label]));
-    const indGroups = new Map<string, typeof standings.individualStandings>();
-    for (const ind of standings.individualStandings) {
-      if (ind.sex !== 'M' && ind.sex !== 'F') continue;
-      const gKey = `${ind.grade}_${ind.sex}`;
-      if (!indGroups.has(gKey)) indGroups.set(gKey, []);
-      indGroups.get(gKey)!.push(ind);
-    }
-    for (const [gKey, arr] of [...indGroups.entries()].sort()) {
-      const [grade, sex] = gKey.split('_');
-      const top3 = arr.slice(0, 3);
-      if (top3.length === 0) continue;
-      const gLabel = gradeLabels.get(grade) || `${grade}組`;
-      list.push({
-        awardKey: `award_ind__${gKey}`,
-        category: 'INDIVIDUAL',
-        badge: '⭐ 個人全場獎',
-        title: `${sex === 'M' ? '男子' : '女子'}${gLabel} 個人全場冠軍`,
-        rows: top3.map((ind, i) => ({
-          rankLabel: i === 0 ? '🥇 冠軍' : i === 1 ? '🥈 亞軍' : '🥉 季軍',
-          name: `${ind.className}${ind.classNo ? `(${ind.classNo})` : ''} ${ind.cname}`,
-          detail: `🥇${ind.gold} 🥈${ind.silver} 🥉${ind.bronze}`,
-          scoreLabel: `${ind.totalScore} 分`,
         })),
       });
     }
 
     return list;
-  }, [db.config.championshipMode, db.config.gradeDefinitions, standings]);
+  }, [standings]);
 
   const groupPendingCount = groupAwardCards.filter((c) => !awardedMap[c.awardKey]).length;
   const groupAwardedCount = groupAwardCards.filter((c) => Boolean(awardedMap[c.awardKey])).length;
@@ -253,38 +192,44 @@ export const AwardsView: React.FC<AwardsViewProps> = ({
     return true;
   });
 
-  // 全場頒獎與賽事完成度統計（固定分母：全場所有單項決賽＋班際／總冠軍獎項，並完美相容雨天計時決賽）
+  // 全場頒獎與賽事完成度統計（雨天小王子取消之決賽不重複計數，改計入對應「計時決賽」初賽）
   const totalEventAwards = useMemo(() => {
     let count = 0;
     const rainyDecisions = db.rainyPlan?.decisions || {};
     for (const ev of db.events) {
-      if (ev.round === 'FINAL') {
-        // 每個有對應初賽的決賽（無論走正常決賽或雨天改初賽計時）固定計為 1 個獎項
-        const hasLinkedHeatWithRows = db.events.some(
+      // 已被雨天小王子取消的決賽絕不計入分母
+      if (isFinalCancelledByRain(ev, db.events, db.rainyPlan)) continue;
+
+      if (ev.round === 'HEAT') {
+        // 只有被雨天小王子改為「計時決賽」且有參賽名單的初賽才計為 1 個頒獎項目
+        if (
+          rainyDecisions[ev.code]?.mode === 'TIMED_FINAL' &&
+          (rowsByEvent.get(ev.code)?.length || 0) > 0
+        ) {
+          count += 1;
+        }
+      } else if (ev.round === 'FINAL') {
+        // 未被雨天取消的決賽：自身有編道名單，或其對應初賽有參賽名單即計為 1 個頒獎項目
+        const hasLinkedActiveHeatWithRows = db.events.some(
           (h) =>
             h.round === 'HEAT' &&
             h.linkedFinalCode === ev.code &&
+            rainyDecisions[h.code]?.mode !== 'TIMED_FINAL' &&
             (rowsByEvent.get(h.code)?.length || 0) > 0
         );
-        if (hasLinkedHeatWithRows || (rowsByEvent.get(ev.code)?.length || 0) > 0) {
+        if (hasLinkedActiveHeatWithRows || (rowsByEvent.get(ev.code)?.length || 0) > 0) {
           count += 1;
         }
       } else if (ev.round === 'DIRECT_FINAL') {
         if ((rowsByEvent.get(ev.code)?.length || 0) > 0) {
           count += 1;
         }
-      } else if (
-        ev.round === 'HEAT' &&
-        !ev.linkedFinalCode &&
-        rainyDecisions[ev.code]?.mode === 'TIMED_FINAL'
-      ) {
-        count += 1;
       }
     }
     return count;
   }, [db.events, db.rainyPlan, rowsByEvent]);
 
-  // 班際／總冠軍預期獎項數（開賽前即可依現有年級班別算出，不隨分數尚未錄入而變 0）
+  // 班際總冠軍預期獎項數（只計各年級班際總冠軍）
   const expectedClassGroupAwards = useMemo(() => {
     const levelSet = new Set<string>();
     for (const s of db.students) {
@@ -292,13 +237,8 @@ export const AwardsView: React.FC<AwardsViewProps> = ({
       const lvl = s.clsLvl || (s.className?.match(/^\d/) ? `P${s.className[0]}` : '');
       if (lvl) levelSet.add(lvl);
     }
-    let total = levelSet.size; // 各年級班際冠軍
-    if (levelSet.size > 0) total += 1; // 全場班際總冠軍
-    if (db.config.championshipMode !== 'class' && (db.config.houses?.length || 0) > 0) {
-      total += 1; // 社際總冠軍
-    }
-    return Math.max(total, groupAwardCards.length);
-  }, [db.config.championshipMode, db.config.houses, db.students, groupAwardCards.length]);
+    return Math.max(levelSet.size, groupAwardCards.length);
+  }, [db.students, groupAwardCards.length]);
 
   const totalAwardedEvents = allEventAwardCards.filter((c) => Boolean(awardedMap[c.awardKey])).length;
   const totalAllAwards = totalEventAwards + expectedClassGroupAwards;
@@ -417,7 +357,7 @@ export const AwardsView: React.FC<AwardsViewProps> = ({
             }`}
           >
             <Trophy className="h-3.5 w-3.5" />
-            班際／總冠軍
+            班際總冠軍
             {groupPendingCount > 0 && (
               <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-black text-slate-950">
                 {groupPendingCount}
@@ -693,19 +633,27 @@ export const AwardsView: React.FC<AwardsViewProps> = ({
 
                     <div className="mt-3 space-y-1.5">
                       {card.rows.map((r, idx) => (
-                        <div
+                        <button
                           key={`${card.awardKey}_${idx}`}
-                          className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs"
+                          type="button"
+                          onClick={() => setInspectClassName(r.className)}
+                          className="flex w-full items-center justify-between rounded-xl bg-slate-50 px-3 py-2.5 text-left text-xs transition hover:bg-teal-50 hover:ring-1 hover:ring-teal-300 active:scale-[0.99]"
                         >
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="font-black text-teal-800">{r.rankLabel}</span>
                             <span className="font-extrabold text-slate-900">{r.name}</span>
                             <span className="text-[11px] text-slate-500">{r.detail}</span>
                           </div>
-                          <span className="font-mono font-extrabold text-teal-800">
-                            {r.scoreLabel}
-                          </span>
-                        </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <span className="font-mono font-extrabold text-teal-800">
+                              {r.scoreLabel}
+                            </span>
+                            <span className="inline-flex items-center rounded-md bg-teal-100/80 px-1.5 py-0.5 text-[10px] font-bold text-teal-800">
+                              明細
+                              <ChevronRight className="h-3 w-3" />
+                            </span>
+                          </div>
+                        </button>
                       ))}
                     </div>
 
@@ -721,6 +669,14 @@ export const AwardsView: React.FC<AwardsViewProps> = ({
           )}
         </div>
       )}
+
+      {/* 班際得分明細彈窗 */}
+      <ClassScoreBreakdownModal
+        open={Boolean(inspectClassName)}
+        className={inspectClassName}
+        db={db}
+        onClose={() => setInspectClassName(null)}
+      />
     </div>
   );
 };

@@ -1026,6 +1026,7 @@ export const MobileEntryView: React.FC<MobileEntryViewProps> = ({
             : ''
         }
         eventType={selectedEvent?.type || 'T'}
+        isRelay={Boolean(selectedEvent?.isRelay)}
         initialValue={
           keypadTarget
             ? keypadTarget.attemptIdx !== undefined

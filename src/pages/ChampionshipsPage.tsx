@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Award,
+  ChevronRight,
   Flame,
   Maximize2,
   Medal,
@@ -11,6 +12,7 @@ import {
 import type { SportsDatabase } from '../types.ts';
 import { computeStandings } from '../engine/sportsEngine.ts';
 import { downloadTextFile } from '../api.ts';
+import { ClassScoreBreakdownModal } from '../components/ClassScoreBreakdownModal.tsx';
 
 interface ChampionshipsPageProps {
   db: SportsDatabase;
@@ -22,6 +24,7 @@ export const ChampionshipsPage: React.FC<ChampionshipsPageProps> = ({ db }) => {
   const [sexFilter, setSexFilter] = useState('ALL');
   const [kioskMode, setKioskMode] = useState(false);
   const [kioskSlide, setKioskSlide] = useState(0);
+  const [inspectClassName, setInspectClassName] = useState<string | null>(null);
 
   const standings = useMemo(() => computeStandings(db), [db]);
 
@@ -267,21 +270,31 @@ export const ChampionshipsPage: React.FC<ChampionshipsPageProps> = ({ db }) => {
               .sort(([a], [b]) => a.localeCompare(b))
               .map(([lvl, list]) => (
                 <div key={lvl} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <h3 className="mb-3 text-sm font-bold text-slate-800">{lvl} 年級班際榜</h3>
+                  <div className="mb-3 flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-slate-800">{lvl} 年級班際榜</h3>
+                    <span className="text-[11px] font-medium text-teal-700">點按班別查明細</span>
+                  </div>
                   <div className="space-y-2">
                     {list.map((c, idx) => (
-                      <div
+                      <button
                         key={c.className}
-                        className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs ${
-                          idx === 0 ? 'bg-amber-50 font-bold text-amber-950' : 'bg-slate-50 text-slate-700'
+                        type="button"
+                        onClick={() => setInspectClassName(c.className)}
+                        className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs transition hover:ring-1 hover:ring-teal-400 active:scale-[0.99] ${
+                          idx === 0
+                            ? 'bg-amber-50 font-bold text-amber-950 hover:bg-amber-100/80'
+                            : 'bg-slate-50 text-slate-700 hover:bg-teal-50/70'
                         }`}
                       >
                         <span>
                           {idx === 0 ? '🏆 ' : `${idx + 1}. `}
                           {c.className} 班
                         </span>
-                        <span className="font-mono text-sm font-bold text-blue-700">{c.totalScore} 分</span>
-                      </div>
+                        <span className="inline-flex items-center gap-1 font-mono text-sm font-bold text-teal-700">
+                          {c.totalScore} 分
+                          <ChevronRight className="h-3.5 w-3.5 text-teal-600" />
+                        </span>
+                      </button>
                     ))}
                   </div>
                 </div>
@@ -290,8 +303,9 @@ export const ChampionshipsPage: React.FC<ChampionshipsPageProps> = ({ db }) => {
 
           {/* 全校班際總積分表 */}
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <div className="border-b border-slate-100 px-5 py-3.5 text-sm font-bold text-slate-800">
-              全校班際全場總成績排行榜
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-3.5">
+              <span className="text-sm font-bold text-slate-800">全校班際全場總成績排行榜</span>
+              <span className="text-xs font-medium text-teal-700">點按任一班別列，即時查看得分明細</span>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
@@ -307,11 +321,18 @@ export const ChampionshipsPage: React.FC<ChampionshipsPageProps> = ({ db }) => {
                     <th className="px-3 py-3 text-center">🥈 亞</th>
                     <th className="px-3 py-3 text-center">🥉 季</th>
                     <th className="px-4 py-3 text-right">總積分</th>
+                    <th className="px-3 py-3 text-right">明細</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {standings.classStandings.map((c, idx) => (
-                    <tr key={c.className} className={idx < 3 ? 'bg-amber-50/40' : 'hover:bg-slate-50'}>
+                    <tr
+                      key={c.className}
+                      onClick={() => setInspectClassName(c.className)}
+                      className={`cursor-pointer transition ${
+                        idx < 3 ? 'bg-amber-50/40 hover:bg-teal-50/70' : 'hover:bg-teal-50/60'
+                      }`}
+                    >
                       <td className="px-4 py-2.5 font-bold text-slate-700">#{idx + 1}</td>
                       <td className="px-4 py-2.5 font-bold text-slate-900">{c.className} 班</td>
                       <td className="px-3 py-2.5 text-slate-500">{c.clsLvl}</td>
@@ -321,8 +342,13 @@ export const ChampionshipsPage: React.FC<ChampionshipsPageProps> = ({ db }) => {
                       <td className="px-3 py-2.5 text-center font-semibold text-amber-600">{c.gold}</td>
                       <td className="px-3 py-2.5 text-center font-semibold text-slate-500">{c.silver}</td>
                       <td className="px-3 py-2.5 text-center font-semibold text-orange-600">{c.bronze}</td>
-                      <td className="px-4 py-2.5 text-right font-mono text-base font-extrabold text-blue-700">
+                      <td className="px-4 py-2.5 text-right font-mono text-base font-extrabold text-teal-700">
                         {c.totalScore}
+                      </td>
+                      <td className="px-3 py-2.5 text-right">
+                        <span className="inline-flex items-center gap-0.5 rounded-lg bg-teal-50 px-2 py-1 text-xs font-bold text-teal-700 ring-1 ring-teal-200">
+                          查看 <ChevronRight className="h-3.5 w-3.5" />
+                        </span>
                       </td>
                     </tr>
                   ))}
@@ -500,6 +526,14 @@ export const ChampionshipsPage: React.FC<ChampionshipsPageProps> = ({ db }) => {
           )}
         </div>
       )}
+
+      {/* 班際得分明細彈窗（與頒獎崗位同步） */}
+      <ClassScoreBreakdownModal
+        open={Boolean(inspectClassName)}
+        className={inspectClassName}
+        db={db}
+        onClose={() => setInspectClassName(null)}
+      />
     </div>
   );
 };
